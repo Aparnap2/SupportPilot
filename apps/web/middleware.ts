@@ -19,7 +19,7 @@
 
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { verifyToken } from '@/lib/auth/jwt';
+import { getToken } from 'next-auth/jwt';
 import { checkRouteAccess, checkSupportRouteAccess, SUPPORT_ROUTES } from '@/lib/auth/rbac';
 import type { AppRole } from '@/lib/auth/jwt';
 
@@ -44,20 +44,19 @@ const PUBLIC_PATH_PREFIXES = [
 async function parseSession(
   req: NextRequest,
 ): Promise<{ role: AppRole; userId: string; orgId?: string; sfOrgMapping?: string } | null> {
-  const cookieHeader = req.headers.get('cookie') || '';
-  const tokenMatch = cookieHeader.match(/(?:^|;\s*)token=([^;]+)/);
-  if (!tokenMatch) return null;
-
   try {
-    const payload = await verifyToken(tokenMatch[1]);
+    const token = await getToken({
+      req,
+      secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
+    });
+    if (!token) return null;
     return {
-      role: payload.role as AppRole,
-      userId: payload.userId,
-      orgId: payload.orgId,
-      sfOrgMapping: payload.sfOrgMapping,
+      role: (token.role as AppRole) ?? 'SUPPORT',
+      userId: (token.id as string) ?? (token.sub as string),
+      orgId: token.orgId as string | undefined,
+      sfOrgMapping: token.sfOrgMapping as string | undefined,
     };
   } catch {
-    // Invalid or expired token — treat as unauthenticated
     return null;
   }
 }

@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { signIn } from 'next-auth/react';
 import { LogIn, Mail, Lock, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -18,28 +19,20 @@ export default function LoginPage() {
     setError(null);
 
     try {
-      // Call our own API which sets the JWT cookie properly
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
+      const result = await signIn('credentials', {
+        email,
+        password,
+        redirect: false,
       });
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        setError(data.error || "Invalid email or password");
-        toast.error(data.error || "Invalid email or password");
+      if (!result || result.error) {
+        setError('Invalid email or password');
+        toast.error('Invalid email or password');
         return;
       }
 
-      // Set token cookie manually from response
-      document.cookie = `token=${data.token}; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 3600}`;
-
-      // Redirect to chat
       router.push('/');
+      router.refresh();
     } catch (err) {
       setError('An unexpected error occurred');
       console.error('Login error:', err);

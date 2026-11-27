@@ -8,7 +8,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/create-client';
+import { signOut } from 'next-auth/react';
 import { LogOut, Loader2 } from 'lucide-react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
@@ -45,17 +45,8 @@ export function LogoutButton({
     setLoading(true);
 
     try {
-      const { error } = await createClient().auth.signOut();
-
-      if (error) {
-        console.error('Logout error:', error.message);
-        // Still redirect to login even if there's an error
-      }
-
-      // Call success callback if provided
+      await signOut({ redirect: false });
       onLogoutSuccess?.();
-
-      // Redirect to login page
       router.push('/auth/login');
       router.refresh();
     } catch (err) {
@@ -105,7 +96,7 @@ export function LogoutIconButton({ className = '', ...props }: ButtonHTMLAttribu
     setLoading(true);
 
     try {
-      await createClient().auth.signOut();
+      await signOut({ redirect: false });
       router.push('/auth/login');
       router.refresh();
     } catch (err) {

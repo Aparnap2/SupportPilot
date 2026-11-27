@@ -1,6 +1,5 @@
 'use client';
 
-import { createClient } from '@/lib/supabase/create-client';
 import { useState, type FormEvent } from 'react';
 import { Mail, Lock, Loader2, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
@@ -18,18 +17,12 @@ export default function ForgotPasswordPage() {
     setSuccess(null);
 
     try {
-      const { error } = await createClient().auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/auth/reset-password`,
-      });
-
-      if (error) {
-        setError(error.message);
-      } else {
-        setSuccess('Check your email for a password reset link!');
-      }
-    } catch (err) {
-      setError('An unexpected error occurred');
-      console.error('Password reset error:', err);
+      // Password reset is not available in the local MVP.
+      // Accounts are managed via the seed script; contact an admin.
+      setError(
+        'Password reset is not available in this environment. ' +
+          'Contact your administrator to reset your password.',
+      );
     } finally {
       setLoading(false);
     }
