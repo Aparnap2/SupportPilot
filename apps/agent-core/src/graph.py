@@ -45,6 +45,7 @@ class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
     user_id: str
     user_role: Optional[str]
+    organization_id: Optional[str]
     step_count: int
     last_tool_result: Optional[dict]
     requires_approval: Optional[bool]

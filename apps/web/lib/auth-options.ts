@@ -57,9 +57,11 @@ export const authOptions: NextAuthOptions = {
 
         const { email, password } = parsed.data;
 
-        const user = await prisma.user.findUnique({ where: { email } });
+        const user = await prisma.user.findUnique({
+          where: { email },
+          include: { memberships: { take: 1, orderBy: { createdAt: 'asc' } } },
+        });
         if (!user || !user.passwordHash) {
-          // Generic: do not reveal whether email exists
           return null;
         }
 
@@ -68,11 +70,14 @@ export const authOptions: NextAuthOptions = {
           return null;
         }
 
+        const membership = user.memberships[0];
         return {
           id: user.id,
           email: user.email,
           name: user.name ?? undefined,
           role: user.role,
+          organizationId: membership?.organizationId ?? user.defaultOrgId ?? undefined,
+          orgRole: membership?.role ?? undefined,
         };
       },
     }),
@@ -82,6 +87,8 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         token.id = user.id;
         token.role = (user as { role?: string }).role ?? 'SUPPORT';
+        token.organizationId = (user as { organizationId?: string }).organizationId;
+        token.orgRole = (user as { orgRole?: string }).orgRole;
       }
       return token;
     },
@@ -89,6 +96,8 @@ export const authOptions: NextAuthOptions = {
       if (session.user) {
         session.user.id = token.id as string;
         (session.user as { role?: string }).role = token.role as string;
+        (session.user as { organizationId?: string }).organizationId = token.organizationId as string | undefined;
+        (session.user as { orgRole?: string }).orgRole = token.orgRole as string | undefined;
       }
       return session;
     },

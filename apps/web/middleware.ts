@@ -43,7 +43,7 @@ const PUBLIC_PATH_PREFIXES = [
  */
 async function parseSession(
   req: NextRequest,
-): Promise<{ role: AppRole; userId: string; orgId?: string; sfOrgMapping?: string } | null> {
+): Promise<{ role: AppRole; userId: string; organizationId?: string; orgRole?: string; sfOrgMapping?: string } | null> {
   try {
     const token = await getToken({
       req,
@@ -53,7 +53,8 @@ async function parseSession(
     return {
       role: (token.role as AppRole) ?? 'SUPPORT',
       userId: (token.id as string) ?? (token.sub as string),
-      orgId: token.orgId as string | undefined,
+      organizationId: token.organizationId as string | undefined,
+      orgRole: token.orgRole as string | undefined,
       sfOrgMapping: token.sfOrgMapping as string | undefined,
     };
   } catch {
@@ -113,8 +114,11 @@ export async function middleware(req: NextRequest) {
   if (session) {
     response.headers.set('x-role', session.role);
     response.headers.set('x-user-id', session.userId);
-    if (session.orgId) {
-      response.headers.set('x-org-id', session.orgId);
+    if (session.organizationId) {
+      response.headers.set('x-org-id', session.organizationId);
+    }
+    if (session.orgRole) {
+      response.headers.set('x-org-role', session.orgRole);
     }
     if (session.sfOrgMapping) {
       response.headers.set('x-sf-org', session.sfOrgMapping);

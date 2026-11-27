@@ -43,6 +43,7 @@ class StreamRequest(BaseModel):
     messages: list[ChatMessage]
     user_id: str
     role: str | None = None
+    organization_id: str | None = None
     thread_id: str | None = None
 
 
@@ -55,17 +56,19 @@ async def stream_chat(body: StreamRequest):
         else:
             lc_messages.append(AIMessage(content=m.content))
 
-    # TODO(Run 3): derive role from a verified JWT, not the request body.
+    # TODO(Run 5): derive role/org from a verified JWT, not the request body.
     user_role = body.role or "SUPPORT_AGENT"
+    org_id = body.organization_id
 
     config = {
         "configurable": {
             "user_id": body.user_id,
             "thread_id": body.thread_id,
             "role": user_role,
+            "organization_id": org_id,
         }
     }
-    logger.info(f"Stream: user={body.user_id}, role={user_role}")
+    logger.info(f"Stream: user={body.user_id}, role={user_role}, org={org_id}")
 
     stream = graph.astream(
         {

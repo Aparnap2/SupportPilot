@@ -26,6 +26,7 @@ class StreamRequest(BaseModel):
     messages: List[ChatMessage]
     user_id: str
     user_role: Optional[str] = None
+    organization_id: Optional[str] = None
     thread_id: Optional[str] = None
     configurable: Optional[dict] = None
 
@@ -68,10 +69,15 @@ async def chat(request: Request, body: StreamRequest):
             or (body.configurable.get("role") if body.configurable else None)
             or "SUPPORT_AGENT"
         )
+        effective_org = (
+            body.organization_id
+            or (body.configurable.get("organization_id") if body.configurable else None)
+        )
         initial_state = {
             "messages": langchain_messages,
             "user_id": body.user_id,
             "user_role": effective_role,
+            "organization_id": effective_org,
             "step_count": 0,
         }
         

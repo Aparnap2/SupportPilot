@@ -17,17 +17,54 @@ model User {
   passwordHash       String
   role               Role     @default(SHOPPER)
   name               String?
+  defaultOrgId       String?  @map("default_org_id")
+  memberships        Membership[]
   createdAt          DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @updatedAt @map("updated_at")
 
   @@map("users")
 }
 
+/// Organization (tenant) — multi-tenancy root.
+model Organization {
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  memberships Membership[]
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  @@map("organizations")
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  SUPPORT_MANAGER
+  SUPPORT_AGENT
+  VIEWER
+}
+
+/// User <-> Organization membership with org-level role.
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String       @map("user_id")
+  organizationId String       @map("organization_id")
+  role           OrgRole      @default(SUPPORT_AGENT)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@unique([userId, organizationId])
+  @@map("memberships")
+}
+
 /// Shopping Cart (per-user, single active cart)
 /// Uses JSONB for items to avoid N+1 queries on cart retrieval
 model Cart {
-  id          String     @id @default(cuid())
-  customerId  String     @unique @map("customer_id")
+  id             String     @id @default(cuid())
+  organizationId  String?    @map("organization_id")
+  customerId      String     @unique @map("customer_id")
   coupon_code String?
   version     Int        @default(1)
   createdAt   DateTime   @default(now()) @map("created_at")
@@ -66,8 +103,9 @@ model ProductEmbedding {
 
 /// Document chunks for RAG (kept for existing functionality)
 model Document {
-  id        String          @id @default(uuid())
-  title     String
+  id             String          @id @default(uuid())
+  organizationId  String?         @map("organization_id")
+  title          String
   content   String
   docType   String          @map("doc_type")
   category  String?
@@ -82,8 +120,9 @@ model Document {
 
 /// Document chunks for granular retrieval
 model DocumentChunk {
-  id         String                @id @default(uuid())
-  documentId String                @map("document_id")
+  id             String                @id @default(uuid())
+  organizationId  String?               @map("organization_id")
+  documentId     String                @map("document_id")
   content    String
   chunkIndex Int                   @map("chunk_index")
   embedding  String? @map("embedding")
@@ -113,6 +152,7 @@ model WebhookEvent {
 /// Customer profile - separate from User for billing/shipping info
 model Customer {
   id             Int             @id @default(autoincrement())
+  organizationId  String?         @map("organization_id")
   name           String?
   email          String          @unique
   phone          String?
@@ -129,6 +169,7 @@ model Customer {
 /// Support ticket for customer service
 model SupportTicket {
   id             Int      @id @default(autoincrement())
+  organizationId  String?  @map("organization_id")
   customerId     Int
   issue          String
   status         String
@@ -222,6 +263,7 @@ model OrderRefund {
 
 model Order {
   id              Int          @id @default(autoincrement())
+  organizationId  String?      @map("organization_id")
   customerId      Int
   productId       Int
   orderDate       DateTime     @default(now())
@@ -239,6 +281,7 @@ model Order {
 
 model Product {
   id                 Int                      @id @default(autoincrement())
+  organizationId      String?                  @map("organization_id")
   name               String
   description        String?
   price              Float
