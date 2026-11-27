@@ -58,3 +58,6 @@ next-env.d.ts
 /tests/playwright/.auth/
 /playwright-report/
 /test-results/
+
+# Runtime logs
+server.log
