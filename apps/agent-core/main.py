@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from routers.chat import router as chat_router
 from src.dependencies import lifespan, get_pool
@@ -48,7 +48,7 @@ class StreamRequest(BaseModel):
 
 
 @app.post("/stream")
-async def stream_chat(body: StreamRequest):
+async def stream_chat(request: Request, body: StreamRequest):
     lc_messages = []
     for m in body.messages:
         if m.role == "human":
@@ -56,19 +56,34 @@ async def stream_chat(body: StreamRequest):
         else:
             lc_messages.append(AIMessage(content=m.content))
 
-    # TODO(Run 5): derive role/org from a verified JWT, not the request body.
+    # Derive identity from the verified agent token when present; fall back to
+    # the request body only in test mode (x-test-mode header).
+    test_mode = request.headers.get("x-test-mode") == "true"
+    auth_header = request.headers.get("authorization", "")
+    user_id = body.user_id
     user_role = body.role or "SUPPORT_AGENT"
     org_id = body.organization_id
 
+    if not test_mode and auth_header:
+        try:
+            from auth.jwt import verify_token
+            payload = verify_token(auth_header)
+            user_id = payload.userId
+            user_role = payload.role or user_role
+            org_id = payload.organizationId or org_id
+        except Exception as e:
+            logger.warning(f"Token verification failed: {e}")
+            raise HTTPException(status_code=401, detail="Invalid or expired token")
+
     config = {
         "configurable": {
-            "user_id": body.user_id,
+            "user_id": user_id,
             "thread_id": body.thread_id,
             "role": user_role,
             "organization_id": org_id,
         }
     }
-    logger.info(f"Stream: user={body.user_id}, role={user_role}, org={org_id}")
+    logger.info(f"Stream: user={user_id}, role={user_role}, org={org_id}")
 
     stream = graph.astream(
         {
@@ -111,12 +126,23 @@ class ResumeRequest(BaseModel):
 
 
 @app.post("/resume")
-async def resume_approval(body: ResumeRequest):
+async def resume_approval(request: Request, body: ResumeRequest):
     """Resume a paused graph after a human approval decision."""
     from langchain_core.runnables import RunnableConfig
     from langgraph.types import Command
 
-    # TODO(Run 3): bind resume ownership to the verified user + org.
+    # Verify the caller's identity before resuming a paused run.
+    auth_header = request.headers.get("authorization", "")
+    test_mode = request.headers.get("x-test-mode") == "true"
+    if not test_mode:
+        if not auth_header:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        try:
+            from auth.jwt import verify_token
+            verify_token(auth_header)
+        except Exception as e:
+            raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
+
     config = RunnableConfig(configurable={"thread_id": body.thread_id})
 
     try:

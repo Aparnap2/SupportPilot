@@ -50,6 +50,11 @@ async def chat(request: Request, body: StreamRequest):
         auth = request.headers.get("authorization")
         if not auth:
             raise HTTPException(status_code=401, detail="Unauthorized")
+        try:
+            from auth.jwt import verify_token
+            verify_token(auth)
+        except Exception as e:
+            raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
     
     try:
         # Convert messages to LangChain format

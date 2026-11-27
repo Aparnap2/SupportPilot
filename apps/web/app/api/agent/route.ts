@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { chatRateLimit } from '@/lib/security/ratelimit'
+import { signAgentToken } from '@/lib/auth/agent-token'
 
 export const runtime = 'nodejs'
 
@@ -33,9 +34,14 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'Unauthorized — missing x-role' }, { status: 401 })
   }
 
-  const token  =
-    req.headers.get('authorization') ||
-    `Bearer ${req.cookies.get('token')?.value ?? ''}`
+  // Mint a short-lived HS256 token for agent-core (NextAuth JWEs can't be
+  // verified in Python). The proxy has already verified the session.
+  const agentToken = await signAgentToken({
+    userId,
+    role,
+    organizationId: organizationId ?? undefined,
+    orgRole: req.headers.get('x-org-role') ?? undefined,
+  })
 
   // ── Rate limit per user ─────────────────────────────────────────────
   const limit = await chatRateLimit(userId)
@@ -82,7 +88,7 @@ export async function POST(req: NextRequest) {
       method:  'POST',
       headers: {
         'Content-Type':     'application/json',
-        'Authorization':    token,
+        'Authorization':    `Bearer ${agentToken}`,
         'x-test-mode':      req.headers.get('x-test-mode') ?? '',
         'x-user-id':        userId,
         'x-role':           role,
