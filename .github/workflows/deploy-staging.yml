@@ -1,0 +1,50 @@
+name: Deploy Staging
+
+on:
+  workflow_run:
+    workflows: ["Build Images"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag (commit SHA) to promote to staging'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  update-staging-desired-state:
+    name: Update staging desired state
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve image tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.image_tag }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=${{ github.event.workflow_run.head_sha }}" >> $GITHUB_OUTPUT
+          fi
+      - name: Update deploy/staging.env
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          cat > deploy/staging.env <<EOF
+          WEB_IMAGE=ghcr.io/${{ github.repository }}/web:${TAG}
+          AGENT_CORE_IMAGE=ghcr.io/${{ github.repository }}/agent-core:${TAG}
+          COMMERCE_API_IMAGE=ghcr.io/${{ github.repository }}/commerce-api:${TAG}
+          IMAGE_TAG=${TAG}
+          EOF
+          sed -i 's/^          //' deploy/staging.env
+      - name: Commit desired state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add deploy/staging.env
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "chore(deploy): update staging desired state to ${{ steps.tag.outputs.tag }}"
+          git push

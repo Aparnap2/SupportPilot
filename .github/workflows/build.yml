@@ -1,0 +1,68 @@
+name: Build Images
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-web:
+    name: Build & push web image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: docker/setup-buildx-action@c47758b776999b1b7429a92c3755288f8c4d787d
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@263435318d21b8e6818a7d6805800a9f78c3a50
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: true
+          tags: ghcr.io/${{ github.repository }}/web:${{ github.sha }}
+
+  build-agent-core:
+    name: Build & push agent-core image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: docker/setup-buildx-action@c47758b776999b1b7429a92c3755288f8c4d787d
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@263435318d21b8e6818a7d6805800a9f78c3a50
+        with:
+          context: .
+          file: apps/agent-core/Dockerfile
+          push: true
+          tags: ghcr.io/${{ github.repository }}/agent-core:${{ github.sha }}
+
+  build-commerce-api:
+    name: Build & push commerce-api image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: docker/setup-buildx-action@c47758b776999b1b7429a92c3755288f8c4d787d
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@263435318d21b8e6818a7d6805800a9f78c3a50
+        with:
+          context: .
+          file: apps/commerce-api/Dockerfile
+          push: true
+          tags: ghcr.io/${{ github.repository }}/commerce-api:${{ github.sha }}

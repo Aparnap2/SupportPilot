@@ -1,0 +1,5 @@
+# Staging desired state (image tags only; no secrets)
+WEB_IMAGE=ghcr.io/OWNER/REPO/web:latest
+AGENT_CORE_IMAGE=ghcr.io/OWNER/REPO/agent-core:latest
+COMMERCE_API_IMAGE=ghcr.io/OWNER/REPO/commerce-api:latest
+IMAGE_TAG=latest
