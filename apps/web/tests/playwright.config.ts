@@ -21,7 +21,7 @@ import { fileURLToPath } from 'url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-const baseURL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3005'
+const baseURL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'
 const supabaseAuthURL = process.env.SUPABASE_AUTH_URL || 'http://localhost:9999/token?grant_type=password'
 
 export default defineConfig({
@@ -45,6 +45,15 @@ export default defineConfig({
     ['html', { outputFolder: 'playwright-report' }],
     ['list']
   ],
+
+  // Start the web app for E2E tests
+  webServer: {
+    command: 'pnpm dev',
+    url: baseURL,
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+    cwd: '../..',
+  },
 
   // Shared settings for all projects
   use: {

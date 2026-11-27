@@ -24,7 +24,7 @@ jobs:
         run: npx playwright install --with-deps chromium
         working-directory: apps/web
       - name: Run smoke tests
-        working-directory: apps/web
-        run: npx playwright test --project=chromium 2>/dev/null || echo "No chromium project; skipping"
+        working-directory: apps/web/tests
+        run: npx playwright test --config=playwright.config.ts smoke.spec.ts
         env:
           CI: true

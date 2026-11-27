@@ -86,10 +86,47 @@ jobs:
       - name: Prisma migrate diff (exit-code)
         run: npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --exit-code
 
+  security-tenant:
+    name: Security — tenant isolation (Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: smart_commerce
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: corepack enable && corepack prepare pnpm@9.15.0 --activate
+      - run: pnpm install --frozen-lockfile
+      - name: Apply migrations
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/smart_commerce
+        run: npx prisma migrate deploy --schema prisma/schema.prisma
+      - name: Apply RLS migration (app_user role)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/smart_commerce
+        run: npx prisma db execute --file prisma/migrations/20261128000000_rls_tenant_isolation/migration.sql --schema prisma/schema.prisma
+      - name: Run web security tests
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/smart_commerce
+        run: pnpm --filter @smart-commerce/web test -- tests/security
+
   build:
     name: Build (web)
     runs-on: ubuntu-latest
-    needs: [test-web, python-tests, prisma-validate]
+    needs: [test-web, python-tests, prisma-validate, security-tenant]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af
