@@ -19,3 +19,29 @@ async def create_agent_notification(
         notif_type,
         json.dumps(payload),
     )
+
+
+async def record_agent_run(thread_id: str, user_id: str, organization_id: str | None) -> None:
+    """Record (upsert) an agent run's owner for checkpoint/resume authorization."""
+    pool = get_pool()
+    await pool.execute(
+        'INSERT INTO "agent_runs" (thread_id, user_id, organization_id) '
+        'VALUES ($1, $2, $3) '
+        'ON CONFLICT (thread_id) DO UPDATE SET '
+        'user_id = EXCLUDED.user_id, organization_id = EXCLUDED.organization_id',
+        thread_id,
+        user_id,
+        organization_id,
+    )
+
+
+async def get_agent_run_owner(thread_id: str) -> dict | None:
+    """Return the recorded owner of an agent run, or None if unknown."""
+    pool = get_pool()
+    row = await pool.fetchrow(
+        'SELECT user_id, organization_id FROM "agent_runs" WHERE thread_id = $1',
+        thread_id,
+    )
+    if row is None:
+        return None
+    return {"user_id": row["user_id"], "organization_id": row["organization_id"]}

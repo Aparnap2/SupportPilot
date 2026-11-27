@@ -85,6 +85,14 @@ async def stream_chat(request: Request, body: StreamRequest):
     }
     logger.info(f"Stream: user={user_id}, role={user_role}, org={org_id}")
 
+    # Record run ownership for checkpoint/resume authorization (best-effort).
+    if body.thread_id:
+        try:
+            from db.client import record_agent_run
+            await record_agent_run(body.thread_id, user_id, org_id)
+        except Exception as e:
+            logger.warning(f"Could not record agent run: {e}")
+
     stream = graph.astream(
         {
             "messages": lc_messages,
@@ -134,14 +142,28 @@ async def resume_approval(request: Request, body: ResumeRequest):
     # Verify the caller's identity before resuming a paused run.
     auth_header = request.headers.get("authorization", "")
     test_mode = request.headers.get("x-test-mode") == "true"
+    caller_user_id = None
     if not test_mode:
         if not auth_header:
             raise HTTPException(status_code=401, detail="Unauthorized")
         try:
             from auth.jwt import verify_token
-            verify_token(auth_header)
+            payload = verify_token(auth_header)
+            caller_user_id = payload.userId
         except Exception as e:
             raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
+
+    # Ownership check: only the original run owner (or test mode) may resume.
+    if not test_mode and caller_user_id is not None:
+        try:
+            from db.client import get_agent_run_owner
+            owner = await get_agent_run_owner(body.thread_id)
+            if owner is not None and owner["user_id"] != caller_user_id:
+                raise HTTPException(status_code=403, detail="Not authorized to resume this run")
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Ownership check skipped (db unavailable): {e}")
 
     config = RunnableConfig(configurable={"thread_id": body.thread_id})
 

@@ -30,6 +30,8 @@ export interface AgentTokenPayload {
 export async function signAgentToken(payload: AgentTokenPayload): Promise<string> {
   return new SignJWT(payload as unknown as Record<string, unknown>)
     .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer('supportpilot-web')
+    .setAudience('supportpilot-agent-core')
     .setIssuedAt()
     .setExpirationTime('10m')
     .sign(getSecret());

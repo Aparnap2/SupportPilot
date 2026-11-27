@@ -39,7 +39,9 @@ def verify_token(token: str) -> TokenPayload:
             token,
             _secret(),
             algorithms=["HS256"],
-            options={"verify_aud": False},
+            issuer="supportpilot-web",
+            audience="supportpilot-agent-core",
+            options={"verify_aud": True, "verify_iss": True},
         )
         return TokenPayload(**payload)
     except JWTError as e:
