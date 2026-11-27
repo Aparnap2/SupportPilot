@@ -14,18 +14,12 @@ SUPPORT_ROLE_TOOLS = {
     # All 12 (full access: read + write + scan + approve fix)
     "ADMIN": SUPPORT_TOOLS,
     "TEAM_LEAD": SUPPORT_TOOLS,
-    "MANAGER": SUPPORT_TOOLS,
 
     # All except approve_fix (agents can scan and propose, not execute)
     "SUPPORT_AGENT": [t for t in SUPPORT_TOOLS if t.name != "approve_fix"],
-    "SUPPORT": [t for t in SUPPORT_TOOLS if t.name != "approve_fix"],
 
     # Read-only + proactive_scan (ops can scan but not mutate or approve)
     "SUPPORT_OPS": [
-        *SUPPORT_TOOLS[:_READ_ONLY_END],       # Read-only tools
-        SUPPORT_TOOLS[_PROACTIVE_SCAN_IDX],     # proactive_scan only
-    ],
-    "EMPLOYEE": [
         *SUPPORT_TOOLS[:_READ_ONLY_END],       # Read-only tools
         SUPPORT_TOOLS[_PROACTIVE_SCAN_IDX],     # proactive_scan only
     ],
@@ -34,22 +28,18 @@ SUPPORT_ROLE_TOOLS = {
 
 def get_tools_for_role(role: str) -> list:
     """
-    Get role-specific tool list.
+    Get the support tools available to a role.
+
+    Unknown or non-support roles receive no tools (fail closed).
 
     Args:
-        role: User role (SUPPORT_AGENT, TEAM_LEAD, SUPPORT_OPS, ADMIN, etc.)
+        role: User role (SUPPORT_AGENT, TEAM_LEAD, SUPPORT_OPS, ADMIN)
 
     Returns:
         List of tools available for the role
     """
     role = role.upper() if role else ""
-    support_roles = {
-        "SUPPORT_AGENT", "TEAM_LEAD", "SUPPORT_OPS",
-        "ADMIN", "EMPLOYEE", "SUPPORT", "MANAGER",
-    }
-    if role in support_roles:
-        return SUPPORT_ROLE_TOOLS.get(role, SUPPORT_TOOLS[:_READ_ONLY_END])
-    return []  # unknown role gets no tools
+    return SUPPORT_ROLE_TOOLS.get(role, [])
 
 
 ALL_TOOLS = [

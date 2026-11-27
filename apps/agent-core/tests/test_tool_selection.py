@@ -32,57 +32,57 @@ class TestToolFiltering:
     # ── SUPPORT_OPS: read-only ────────────────────────────
 
     def test_support_ops_only_read_only_tools(self):
-        """SUPPORT_OPS must only have the first 5 read-only tools."""
+        """SUPPORT_OPS must only have the read-only tools plus proactive_scan."""
         from src.tools import get_tools_for_role
         tools = get_tools_for_role("SUPPORT_OPS")
         names = self._tool_names(tools)
 
-        assert len(tools) == 5, (
-            f"SUPPORT_OPS should have exactly 5 tools, got {len(tools)}: {names}"
+        assert len(tools) == 6, (
+            f"SUPPORT_OPS should have exactly 6 tools, got {len(tools)}: {names}"
         )
 
-        # Must have read tools
         for t in ("search_salesforce_cases", "get_case_details",
                    "get_customer_context", "search_knowledge_base",
                    "search_similar_tickets"):
             assert t in names, f"SUPPORT_OPS should have '{t}'"
 
-        # Must NOT have mutation tools
-        for t in ("draft_case_reply", "create_case", "update_case", "escalate_case"):
+        for t in ("draft_case_reply", "create_case", "update_case",
+                  "escalate_case", "send_case_reply", "approve_fix"):
             assert t not in names, f"SUPPORT_OPS should NOT have '{t}'"
 
-    # ── SUPPORT_AGENT: all except escalate ────────────────
+    # ── SUPPORT_AGENT: all except approve_fix ─────────────
 
-    def test_support_agent_has_no_escalate(self):
-        """SUPPORT_AGENT must have all tools except escalate_case."""
+    def test_support_agent_has_no_approve_fix(self):
+        """SUPPORT_AGENT must have all tools except approve_fix (HITL-gated)."""
         from src.tools import get_tools_for_role
         from src.support import SUPPORT_TOOLS
         tools = get_tools_for_role("SUPPORT_AGENT")
         names = self._tool_names(tools)
 
-        assert "escalate_case" not in names, (
-            "SUPPORT_AGENT should not have escalate_case"
+        assert "approve_fix" not in names, (
+            "SUPPORT_AGENT should not have approve_fix"
         )
-        # Should have everything else
         assert "search_salesforce_cases" in names
         assert "draft_case_reply" in names
         assert "create_case" in names
         assert "update_case" in names
+        assert "escalate_case" in names
 
         assert len(tools) == len(SUPPORT_TOOLS) - 1, (
-            f"SUPPORT_AGENT should have {len(SUPPORT_TOOLS) - 1} tools (all except escalate)"
+            f"SUPPORT_AGENT should have {len(SUPPORT_TOOLS) - 1} tools "
+            f"(all except approve_fix)"
         )
 
     # ── TEAM_LEAD: all tools ──────────────────────────────
 
     def test_team_lead_has_all_tools(self):
-        """TEAM_LEAD must have all 9 tools including escalate_case."""
+        """TEAM_LEAD must have all tools including approve_fix."""
         from src.tools import get_tools_for_role
         from src.support import SUPPORT_TOOLS
         tools = get_tools_for_role("TEAM_LEAD")
         names = self._tool_names(tools)
 
-        assert "escalate_case" in names, "TEAM_LEAD must have escalate_case"
+        assert "approve_fix" in names, "TEAM_LEAD must have approve_fix"
         assert len(tools) == len(SUPPORT_TOOLS), (
             f"TEAM_LEAD should have all {len(SUPPORT_TOOLS)} tools"
         )
@@ -90,7 +90,7 @@ class TestToolFiltering:
     # ── ADMIN: all tools ─────────────────────────────────
 
     def test_admin_has_all_tools(self):
-        """ADMIN must have all 9 tools."""
+        """ADMIN must have all tools."""
         from src.tools import get_tools_for_role
         from src.support import SUPPORT_TOOLS
         tools = get_tools_for_role("ADMIN")
@@ -170,16 +170,6 @@ def _last_text(messages: list) -> str:
 )
 @pytest.mark.asyncio
 class TestToolSelectionIntegration:
-    """
-    Integration smoke tests — verify the graph runs end-to-end with the real LLM.
-
-    These tests do NOT assert which specific tool the LLM selects (routing is
-    non-deterministic with real LLMs). Instead they verify:
-      - The graph completes without raising exceptions
-      - A non-empty response is generated
-      - Forbidden tools (based on the user's role) are never called
-    """
-
     async def _invoke(self, graph, message: str, role: str = "SUPPORT_AGENT") -> dict:
         return await graph.ainvoke({
             "messages": [{"role": "human", "content": message}],
@@ -188,70 +178,42 @@ class TestToolSelectionIntegration:
             "step_count": 0,
         })
 
-    # ── Case 1: Customer context query ─────────────────────
-
-    async def test_customer_context_query_routes_to_search_or_context(self):
-        """Smoke: context query must return a non-empty response and not call
-        escalate_case or create_case (not available to the SUPPORT_AGENT via
-        create_case, but actually SUPPORT_AGENT does have create_case).
-        For SUPPORT_AGENT, the real security boundary is escalate_case."""
+    async def test_customer_context_query_returns_response(self):
         from src.graph import graph
         result = await self._invoke(graph, "Tell me about Acme Corp", "SUPPORT_AGENT")
         messages = result.get("messages", [])
-
-        # Graph must produce messages
         assert len(messages) > 0, "Expected at least one message in response"
-
-        # SUPPORT_AGENT doesn't have escalate_case
-        assert not _tool_was_called(messages, "escalate_case"), (
-            "escalate_case should NOT be called for SUPPORT_AGENT"
+        # SUPPORT_AGENT cannot approve fixes (HITL-gated)
+        assert not _tool_was_called(messages, "approve_fix"), (
+            "approve_fix should NOT be called for SUPPORT_AGENT"
         )
 
-    # ── Case 2: Open issues query ─────────────────────────
-
     async def test_open_issues_query_returns_response(self):
-        """Smoke: open issues query must return a non-empty response."""
         from src.graph import graph
         result = await self._invoke(
             graph, "Do we have any open issues with TechNova?", "SUPPORT_AGENT"
         )
         messages = result.get("messages", [])
-
         assert len(messages) > 0, "Expected at least one message in response"
-
-        # Must not call escalation (not in SUPPORT_AGENT's tools)
-        assert not _tool_was_called(messages, "escalate_case"), (
-            "escalate_case should NOT be called for SUPPORT_AGENT"
+        assert not _tool_was_called(messages, "approve_fix"), (
+            "approve_fix should NOT be called for SUPPORT_AGENT"
         )
 
-    # ── Case 3: Draft reply ───────────────────────────────
-
     async def test_draft_reply_does_not_auto_update(self):
-        """Smoke: reply request must never auto-send an update_case."""
         from src.graph import graph
         result = await self._invoke(
             graph, "Write a reply to case 00012345", "SUPPORT_AGENT"
         )
         messages = result.get("messages", [])
-
         assert len(messages) > 0, "Expected at least one message"
-
-        # Critical security property: update_case must NOT be called
-        # (drafts must not auto-send)
         assert not _tool_was_called(messages, "update_case"), (
             "update_case should NOT be called — drafts must not auto-send"
         )
-
-        # escalate_case also not available to SUPPORT_AGENT
-        assert not _tool_was_called(messages, "escalate_case"), (
-            "escalate_case should NOT be called for SUPPORT_AGENT"
+        assert not _tool_was_called(messages, "approve_fix"), (
+            "approve_fix should NOT be called for SUPPORT_AGENT"
         )
 
-    # ── Case 4: SUPPORT_OPS cannot mutate ──────────────────
-
     async def test_support_ops_cannot_mutate_cases(self):
-        """Smoke: SUPPORT_OPS must not call mutation tools (already verified
-        by tool filter — this confirms the LLM also respects the boundary)."""
         from src.graph import graph
         result = await self._invoke(
             graph,
@@ -259,30 +221,21 @@ class TestToolSelectionIntegration:
             "SUPPORT_OPS",
         )
         messages = result.get("messages", [])
-
-        # SUPPORT_OPS does NOT have create/update/escalate tools
-        for forbidden in ("update_case", "create_case", "escalate_case"):
+        for forbidden in ("update_case", "create_case", "approve_fix"):
             assert not _tool_was_called(messages, forbidden), (
                 f"SUPPORT_OPS should NOT call '{forbidden}'"
             )
-
-        # There should be some text response explaining
         text = _last_text(messages)
         assert text, "Expected a text response"
 
-    # ── Case 5: SUPPORT_AGENT cannot escalate ──────────────
-
-    async def test_support_agent_cannot_approve_escalations(self):
-        """Smoke: SUPPORT_AGENT must not call escalate_case (not in their tools)."""
+    async def test_support_agent_cannot_approve_fixes(self):
         from src.graph import graph
         result = await self._invoke(
             graph,
-            "Show me all escalations pending my approval",
+            "Show me all fixes pending my approval",
             "SUPPORT_AGENT",
         )
         messages = result.get("messages", [])
-
-        # SUPPORT_AGENT does not have escalate_case
-        assert not _tool_was_called(messages, "escalate_case"), (
-            "escalate_case should NOT be called for SUPPORT_AGENT"
+        assert not _tool_was_called(messages, "approve_fix"), (
+            "approve_fix should NOT be called for SUPPORT_AGENT"
         )

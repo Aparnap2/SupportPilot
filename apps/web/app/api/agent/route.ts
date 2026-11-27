@@ -20,7 +20,6 @@ export async function POST(req: NextRequest) {
   // ── Session validation (headers injected by middleware) ─────────────
   const userId = req.headers.get('x-user-id')
   const role   = req.headers.get('x-role')
-  const departmentId = req.headers.get('x-department-id')
 
   // If middleware injected these headers, they MUST be present for auth'd routes.
   // This is a defence-in-depth check: even if someone bypasses middleware,
@@ -62,14 +61,12 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Inject session context from middleware headers ──────────────────
-  // The agent-core router reads body.configurable.role for tool filtering
-  // and body.configurable.department_id for data isolation.
+  // The agent-core router reads body.configurable.role for tool filtering.
   const proxiedBody = {
     ...body,
     configurable: {
       ...(body.configurable as Record<string, unknown> | undefined),
       role: role,
-      department_id: departmentId ?? '',
       user_id: userId,
     },
   }
@@ -87,7 +84,6 @@ export async function POST(req: NextRequest) {
         'x-test-mode':      req.headers.get('x-test-mode') ?? '',
         'x-user-id':        userId,
         'x-role':           role,
-        'x-department-id':  departmentId ?? '',
       },
       body:   JSON.stringify(proxiedBody),
       // @ts-expect-error Next.js requires duplex for streaming proxy

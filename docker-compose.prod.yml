@@ -45,8 +45,10 @@ services:
     networks: [internal]
     restart: on-failure
 
-  agent:
-    image: smart-commerce-agent:latest
+  agent-core:
+    build:
+      context: .
+      dockerfile: apps/agent-core/Dockerfile
     restart: always
     environment:
       LLM_API_KEY: ${LLM_API_KEY}
@@ -65,7 +67,7 @@ services:
       redis: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:2024/ok"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -80,6 +82,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/smart_commerce
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
+      JWT_SECRET: ${JWT_SECRET}
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_BASE_URL: ${LLM_BASE_URL}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o}
@@ -87,13 +90,13 @@ services:
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       REDIS_URL: redis://:${REDIS_PASSWORD:-redis}@redis:6379
-      LANGGRAPH_URL: http://agent:2024
-      NEXT_PUBLIC_LANGGRAPH_URL: http://agent:2024
+      LANGGRAPH_URL: http://agent-core:8000
+      NEXT_PUBLIC_LANGGRAPH_URL: http://agent-core:8000
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-disabled}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-disabled}
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-disabled}
     depends_on:
-      agent: { condition: service_healthy }
+      agent-core: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
     networks: [internal, external]
 

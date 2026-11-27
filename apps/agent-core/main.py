@@ -14,13 +14,7 @@ load_dotenv()
 
 app = FastAPI(lifespan=lifespan)
 
-logger.add(
-    "/tmp/agent.log",
-    rotation="10 MB",
-    level="DEBUG",
-    format="<level>{message}</level>",
-    filter=lambda record: "Department lookup" in record["message"] or "dept_id" in record["message"]
-)
+logger.add("/tmp/agent.log", rotation="10 MB", level="INFO")
 
 
 # CORS Configuration
@@ -48,6 +42,7 @@ class ChatMessage(BaseModel):
 class StreamRequest(BaseModel):
     messages: list[ChatMessage]
     user_id: str
+    role: str | None = None
     thread_id: str | None = None
 
 
@@ -60,27 +55,17 @@ async def stream_chat(body: StreamRequest):
         else:
             lc_messages.append(AIMessage(content=m.content))
 
-    from db.client import get_pool
-    pool = await get_pool()
-    department_id = None
-    user_role = "EMPLOYEE"
-    async with pool.acquire() as conn:
-        user = await conn.fetchrow(
-            'SELECT "departmentId", "employeeRole" FROM users WHERE email = $1', body.user_id
-        )
-        if user:
-            department_id = user["departmentId"]
-            user_role = user.get("employeeRole", "EMPLOYEE")
+    # TODO(Run 3): derive role from a verified JWT, not the request body.
+    user_role = body.role or "SUPPORT_AGENT"
 
     config = {
         "configurable": {
             "user_id": body.user_id,
             "thread_id": body.thread_id,
-            "department_id": department_id,
             "role": user_role,
         }
     }
-    logger.info(f"Department lookup: user={body.user_id}, dept_id={department_id}, role={user_role}")
+    logger.info(f"Stream: user={body.user_id}, role={user_role}")
 
     stream = graph.astream(
         {
@@ -124,22 +109,13 @@ class ResumeRequest(BaseModel):
 
 @app.post("/resume")
 async def resume_approval(body: ResumeRequest):
-    """Resume a paused graph (e.g., after manager approval decision)"""
+    """Resume a paused graph after a human approval decision."""
     from langchain_core.runnables import RunnableConfig
     from langgraph.types import Command
-    
-    config = RunnableConfig(
-        configurable={
-            "thread_id": body.thread_id,
-            "user_id": "manager",  # The manager who approved/rejected
-            "role": "MANAGER",
-        }
-    )
-    
-    # Resume the graph with the decision
-    # This will trigger the approval_gate_node to receive the decision
-    resume_message = f"PR {body.decision}: {body.comments}"
-    
+
+    # TODO(Run 3): bind resume ownership to the verified user + org.
+    config = RunnableConfig(configurable={"thread_id": body.thread_id})
+
     try:
         result = await graph.invoke(
             Command(resume={"decision": body.decision, "comments": body.comments}),

@@ -74,6 +74,9 @@ def test_get_tools_for_role_only_returns_support_tools():
         "create_case",
         "update_case",
         "escalate_case",
+        "send_case_reply",
+        "proactive_scan",
+        "approve_fix",
     ]
     for role in ("SUPPORT_AGENT", "TEAM_LEAD", "SUPPORT_OPS", "ADMIN"):
         tools = get_tools_for_role(role)
@@ -158,20 +161,24 @@ def test_deleted_procurement_tests_cannot_be_imported():
 
 
 # ─────────────────────────────────────────────────────────────
-# Test 6: Graph module must not expose procurement-era nodes
+# Test 6: Support HITL is preserved; procurement semantics are not
 # ─────────────────────────────────────────────────────────────
 
 
-def test_graph_has_no_approval_gate():
-    """Assert that procurement-era graph nodes were permanently removed.
+def test_graph_has_support_hitl_and_no_procurement():
+    """The support graph keeps the generic HITL gate but no procurement terms.
 
-    'route_after_tools' and 'approval_gate_node' were removed in Phase 3
-    of the procurement-to-support migration. They must never reappear.
+    The approval gate is a reusable human-in-the-loop primitive used for
+    support escalations and proposed fixes. Procurement-specific semantics
+    (purchase requests, PR status, catalog) must never return.
     """
+    import inspect
     import src.graph as graph_mod
-    assert not hasattr(graph_mod, "route_after_tools"), (
-        "route_after_tools was removed in Phase 3 — do not restore"
-    )
-    assert not hasattr(graph_mod, "approval_gate_node"), (
-        "approval_gate_node was removed in Phase 3 — do not restore"
+
+    source = inspect.getsource(graph_mod)
+    for term in ("PurchaseRequest", "PRStatus", "PRLineItem", "purchase_request", "procurement"):
+        assert term not in source, f"Procurement term '{term}' found in graph.py"
+
+    assert hasattr(graph_mod, "approval_gate_node"), (
+        "Support HITL approval gate must remain available"
     )

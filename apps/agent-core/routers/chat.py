@@ -66,7 +66,7 @@ async def chat(request: Request, body: StreamRequest):
         effective_role = (
             body.user_role
             or (body.configurable.get("role") if body.configurable else None)
-            or "EMPLOYEE"
+            or "SUPPORT_AGENT"
         )
         initial_state = {
             "messages": langchain_messages,

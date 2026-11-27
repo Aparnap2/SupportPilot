@@ -98,26 +98,22 @@ describe('SupportRole RBAC', () => {
     expect(checkSupportRouteAccess('ADMIN', '/admin')).toBe(true);
   });
 
-  // ── Backward compatibility ────────────────────────────────────
+  // ── Application roles ────────────────────────────────────────
 
-  it('should maintain backward compatibility — old checkRouteAccess still works with EMPLOYEE, MANAGER, FINANCE roles', () => {
-    // EMPLOYEE can access default authenticated routes
-    const empChat = checkRouteAccess('/chat', 'EMPLOYEE');
-    expect(empChat.allowed).toBe(true);
+  it('should keep checkRouteAccess working for application roles (SHOPPER/MERCHANT/SUPPORT/ADMIN)', () => {
+    // Any authenticated role can access default authenticated routes
+    const shopperChat = checkRouteAccess('/chat', 'SHOPPER');
+    expect(shopperChat.allowed).toBe(true);
 
-    // MANAGER can access /manager
-    const mgrResult = checkRouteAccess('/manager', 'MANAGER');
-    expect(mgrResult.allowed).toBe(true);
+    // /manager and /finance are no longer procurement surfaces
+    expect(checkSupportRouteAccess('ADMIN', '/manager')).toBe(false);
+    expect(checkSupportRouteAccess('ADMIN', '/finance')).toBe(false);
 
-    // FINANCE can access /finance
-    const finResult = checkRouteAccess('/finance', 'FINANCE');
-    expect(finResult.allowed).toBe(true);
+    // Non-admin cannot access /admin
+    const shopperAdmin = checkRouteAccess('/admin', 'SHOPPER');
+    expect(shopperAdmin.allowed).toBe(false);
 
-    // EMPLOYEE cannot access /admin
-    const empAdmin = checkRouteAccess('/admin', 'EMPLOYEE');
-    expect(empAdmin.allowed).toBe(false);
-
-    // ADMIN (procurement) can access /admin
+    // ADMIN can access /admin
     const adminResult = checkRouteAccess('/admin', 'ADMIN');
     expect(adminResult.allowed).toBe(true);
   });
