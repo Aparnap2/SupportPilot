@@ -6,17 +6,17 @@
 
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import { LogOut, Loader2 } from 'lucide-react';
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes } from 'react';
 
 interface LogoutButtonProps {
   /** Show icon next to button text */
   showIcon?: boolean;
   /** Button text */
-  children?: ReactNode;
+  children?: React.ReactNode;
   /** Callback after successful logout */
   onLogoutSuccess?: () => void;
   /** Additional CSS classes */

@@ -137,12 +137,12 @@ export const ActionConfirm: React.FC<ActionConfirmProps> = ({
   }
 
   // Error state with retry
-  const isActionable = state !== 'loading' && state !== 'success';
+  const isActionable = state !== 'loading';
 
   return (
     <div
       className={`bg-white dark:bg-gray-800 rounded-lg shadow-lg overflow-hidden border-2 ${
-        isDanger && state !== 'success'
+        isDanger
           ? 'border-red-300 dark:border-red-700'
           : 'border-gray-200 dark:border-gray-700'
       } ${className}`}
@@ -154,7 +154,7 @@ export const ActionConfirm: React.FC<ActionConfirmProps> = ({
       {/* Header */}
       <div className="px-4 py-3 bg-gray-50 dark:bg-gray-700 border-b border-gray-200 dark:border-gray-600" data-testid="action-confirm-header">
         <div className="flex items-center gap-3">
-          {isDanger && state !== 'success' && (
+          {isDanger && (
             <div className="w-10 h-10 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center flex-shrink-0">
               <svg
                 className="w-5 h-5 text-red-600 dark:text-red-400"
@@ -245,7 +245,7 @@ export const ActionConfirm: React.FC<ActionConfirmProps> = ({
         </button>
         <button
           onClick={handleConfirm}
-          disabled={!isActionable || disabled || state === 'loading'}
+          disabled={!isActionable || disabled || String(state) === 'loading'}
           className={`flex-1 min-h-[44px] px-4 py-2 text-sm font-medium rounded-md focus:outline-none focus:ring-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${confirmButtonStyles}`}
           aria-label={confirmLabel}
           type="button"

@@ -25,7 +25,7 @@ interface Props {
  */
 export function StreamingMessage({ content, isStreaming }: Props) {
   const [displayed, setDisplayed] = useState(content);
-  const startTransition = useTransition();
+  const [, startTransition] = useTransition();
 
   useEffect(() => {
     if (typeof startTransition === 'function') {
