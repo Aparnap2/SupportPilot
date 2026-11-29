@@ -18,6 +18,11 @@ from langfuse import observe, get_client
 
 from src.dependencies import get_salesforce_client
 from src.support.tenant_context import get_current_org_id
+from src.support.idempotency import (
+    default_store,
+    get_idempotency_key,
+    make_key,
+)
 
 
 def _tenant_required_error() -> str:
@@ -528,22 +533,38 @@ async def create_case(
             },
         })
     try:
+        idem_key = get_idempotency_key()
+        if idem_key:
+            cache_key = make_key(org_id, "create_case", idem_key)
+            cached = default_store.get(cache_key)
+            if cached is not None:
+                return cached
+
         case = await client.create_case(subject, description, priority, account_id)
         # Tenant isolation: stamp the new record with the caller's org.
         if isinstance(case, dict):
             case["organization_id"] = org_id
-        get_client().update_current_generation(
-            input={"subject": subject, "priority": priority},
-            output={"case_created": True},
-            metadata={"tool": "create_case"},
-        )
-        return json.dumps({
+
+        result = json.dumps({
             "case": case,
             "__ui__": {
                 "name": "case-created",
                 "props": {"case": case},
             },
         })
+
+        if idem_key:
+            cache_key = make_key(org_id, "create_case", idem_key)
+            # Count the side effect only once.
+            default_store.count_side_effect(cache_key)
+            default_store.record(cache_key, result)
+
+        get_client().update_current_generation(
+            input={"subject": subject, "priority": priority},
+            output={"case_created": True},
+            metadata={"tool": "create_case"},
+        )
+        return result
     except Exception as e:
         get_client().update_current_generation(
             level="ERROR",
