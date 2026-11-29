@@ -176,6 +176,7 @@ class TestToolSelectionIntegration:
             "user_id": "test-tool-selection",
             "user_role": role,
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
     async def test_customer_context_query_returns_response(self):

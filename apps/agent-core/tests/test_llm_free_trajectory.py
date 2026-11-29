@@ -205,6 +205,7 @@ class TestTrajectoryNoTool:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         assert result["step_count"] == 1
@@ -226,6 +227,7 @@ class TestTrajectoryNoTool:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         messages = result["messages"]
@@ -244,6 +246,7 @@ class TestTrajectoryNoTool:
             "user_id": "alice@acme.com",
             "user_role": "ADMIN",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         assert result["user_id"] == "alice@acme.com"
@@ -279,6 +282,7 @@ class TestTrajectorySingleTool:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         assert result["step_count"] == 2
@@ -311,6 +315,7 @@ class TestTrajectorySingleTool:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         tool_msgs = _tool_msgs(result["messages"])
@@ -332,6 +337,7 @@ class TestTrajectorySingleTool:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         # Step count should be 2 (agent ran twice)
@@ -353,6 +359,7 @@ class TestTrajectorySingleTool:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         tool_msgs = _tool_msgs(result["messages"])
@@ -387,6 +394,7 @@ class TestTrajectoryEscalateHITL:
             "user_id": "lead@example.com",
             "user_role": "TEAM_LEAD",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         # The graph may have ended with an interrupt — check for approval context
@@ -412,6 +420,7 @@ class TestTrajectoryEscalateHITL:
                 "user_id": "lead@example.com",
                 "user_role": "TEAM_LEAD",
                 "step_count": 0,
+            "organization_id": "test-org",
             },
             config=config,
         ):
@@ -493,6 +502,7 @@ class TestTrajectoryEscalateHITL:
                 "user_id": "test@example.com",
                 "user_role": "SUPPORT_AGENT",
                 "step_count": 0,
+            "organization_id": "test-org",
             },
             config=config,
         ):
@@ -524,6 +534,7 @@ class TestTrajectoryAutoTerminate:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 5,
+            "organization_id": "test-org",
         })
 
         # Agent runs once (incrementing to 6), then should_continue sees >=5 → END
@@ -543,6 +554,7 @@ class TestTrajectoryAutoTerminate:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 3,
+            "organization_id": "test-org",
         })
 
         assert result["step_count"] == 4 or result["step_count"] > 3, (
@@ -563,6 +575,7 @@ class TestTrajectoryAutoTerminate:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 4,
+            "organization_id": "test-org",
         })
 
         assert result["step_count"] == 5
@@ -580,6 +593,7 @@ class TestTrajectoryAutoTerminate:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 5,
+            "organization_id": "test-org",
         })
 
         # Assert there is exactly 1 AIMessage (the agent response) + original
@@ -635,6 +649,7 @@ class TestTrajectorySummarization:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         messages = result["messages"]
@@ -669,6 +684,7 @@ class TestTrajectorySummarization:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         system_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "system"]
@@ -699,6 +715,7 @@ class TestTrajectorySummarization:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         messages = result["messages"]
@@ -754,6 +771,7 @@ class TestTrajectoryErrorPropagation:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         tool_msgs = _tool_msgs(result["messages"])
@@ -787,6 +805,7 @@ class TestTrajectoryErrorPropagation:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         tool_msgs = _tool_msgs(result["messages"])
@@ -812,6 +831,7 @@ class TestTrajectoryErrorPropagation:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         tool_msgs = _tool_msgs(result["messages"])
@@ -856,6 +876,7 @@ class TestTrajectoryEdgeCases:
             "user_id": "test@example.com",
             "user_role": "",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         assert result["step_count"] == 1
@@ -875,6 +896,7 @@ class TestTrajectoryEdgeCases:
             "user_id": "ops@example.com",
             "user_role": "SUPPORT_OPS",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         # Should have completed a tool cycle
@@ -899,6 +921,7 @@ class TestTrajectoryEdgeCases:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         # Agent completed two turns: first with tool, second with text
@@ -918,6 +941,7 @@ class TestTrajectoryEdgeCases:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         tool_msgs = _tool_msgs(result["messages"])
@@ -934,6 +958,7 @@ class TestTrajectoryEdgeCases:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         # Messages list should exist (may contain just the system prompt response)
@@ -957,6 +982,7 @@ class TestTrajectoryEdgeCases:
             "user_id": "test@example.com",
             "user_role": "UNKNOWN_ROLE_XYZ",
             "step_count": 0,
+            "organization_id": "test-org",
         })
 
         assert result["step_count"] == 1
@@ -981,6 +1007,7 @@ class TestConditionalEdges:
         state = {
             "messages": [AIMessage(content="Hello")],
             "step_count": 0,
+            "organization_id": "test-org",
         }
         result = should_continue(state)
         assert result == END  # LangGraph END constant (typically "__end__")
@@ -994,6 +1021,7 @@ class TestConditionalEdges:
         state = {
             "messages": [msg],
             "step_count": 0,
+            "organization_id": "test-org",
         }
         result = should_continue(state)
         assert result == "tools"
@@ -1008,6 +1036,7 @@ class TestConditionalEdges:
         state = {
             "messages": [msg],
             "step_count": 5,
+            "organization_id": "test-org",
         }
         result = should_continue(state)
         assert result == END  # LangGraph END constant (typically "__end__")

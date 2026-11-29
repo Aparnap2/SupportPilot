@@ -17,6 +17,7 @@ class TestAgentState:
             "messages": [],
             "user_id": "test",
             "step_count": 0,
+            "organization_id": "test-org",
         }
         assert state["user_id"] == "test"
         assert state["step_count"] == 0
