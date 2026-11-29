@@ -11,6 +11,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma/client';
+import { withUserContext } from '@/lib/db/tenant-context';
 
 export async function GET(req: NextRequest) {
   // ── Read middleware-injected headers ────────────────────────────────
@@ -28,10 +29,14 @@ export async function GET(req: NextRequest) {
   // ── Resolve display name from database (best-effort) ────────────────
   let name: string | undefined;
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { name: true },
-    });
+    // `users` is under RLS; the policy is `id = app.user_id`, so this read is
+    // self-scoped and cannot see other users.
+    const user = await withUserContext(prisma, userId, (tx) =>
+      tx.user.findUnique({
+        where: { id: userId },
+        select: { name: true },
+      }),
+    );
     name = user?.name ?? undefined;
   } catch {
     // DB not available (e.g., during development without Docker) — skip name

@@ -15,7 +15,7 @@ import type { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
-import { prisma } from '@/lib/prisma/client';
+import { findUserForLogin, findPrimaryMembership } from '@/lib/auth/user-store';
 import { checkLoginRateLimit } from '@/lib/auth/rate-limit';
 
 const credentialsSchema = z.object({
@@ -57,10 +57,9 @@ export const authOptions: NextAuthOptions = {
 
         const { email, password } = parsed.data;
 
-        const user = await prisma.user.findUnique({
-          where: { email },
-          include: { memberships: { take: 1, orderBy: { createdAt: 'asc' } } },
-        });
+        // `users` is under RLS; login runs before tenant context exists, so it
+        // goes through the SECURITY DEFINER lookup in user-store.ts.
+        const user = await findUserForLogin(email);
         if (!user || !user.passwordHash) {
           return null;
         }
@@ -70,7 +69,7 @@ export const authOptions: NextAuthOptions = {
           return null;
         }
 
-        const membership = user.memberships[0];
+        const membership = await findPrimaryMembership(user.id);
         return {
           id: user.id,
           email: user.email,

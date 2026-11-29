@@ -105,27 +105,25 @@ export async function middleware(req: NextRequest) {
     }
   }
 
-  // ── Expose session headers ─────────────────────────────────────────
-  // TODO(Run 3): forward these as *request* headers via
-  // NextResponse.next({ request: { headers } }) and strip inbound
-  // identity headers so route handlers cannot trust client values.
-  const response = NextResponse.next();
-
+  // ── Forward identity as REQUEST headers (authoritative) ─────────────
+  // Overwrite any client-supplied identity headers with values derived
+  // from the verified JWT. Route handlers must read these request headers.
+  const requestHeaders = new Headers(req.headers)
+  // Strip inbound identity headers first
+  for (const h of ['x-user-id', 'x-role', 'x-org-id', 'x-org-role', 'x-sf-org', 'x-test-mode']) {
+    requestHeaders.delete(h)
+  }
   if (session) {
-    response.headers.set('x-role', session.role);
-    response.headers.set('x-user-id', session.userId);
-    if (session.organizationId) {
-      response.headers.set('x-org-id', session.organizationId);
-    }
-    if (session.orgRole) {
-      response.headers.set('x-org-role', session.orgRole);
-    }
-    if (session.sfOrgMapping) {
-      response.headers.set('x-sf-org', session.sfOrgMapping);
-    }
+    requestHeaders.set('x-user-id', session.userId)
+    requestHeaders.set('x-role', session.role)
+    if (session.organizationId) requestHeaders.set('x-org-id', session.organizationId)
+    if (session.orgRole) requestHeaders.set('x-org-role', session.orgRole)
+    if (session.sfOrgMapping) requestHeaders.set('x-sf-org', session.sfOrgMapping)
   }
 
-  return response;
+  // Identity travels ONLY on the internal request headers. Do not mirror it
+  // onto the response (avoids leaking role/identity to the browser).
+  return NextResponse.next({ request: { headers: requestHeaders } })
 }
 
 /**

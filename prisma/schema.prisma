@@ -93,7 +93,7 @@ model CommerceEvent {
 model ProductEmbedding {
   id             String                @id @default(uuid())
   productId      Int                   @map("product_id")
-  embedding      String? @map("embedding")
+  embedding      Unsupported("vector") @map("embedding")
   embeddingModel String                @default("nomic-embed-text") @map("embedding_model")
   createdAt      DateTime              @default(now()) @map("created_at")
   Product        Product               @relation(fields: [productId], references: [id], onDelete: Cascade, onUpdate: NoAction)
@@ -125,7 +125,7 @@ model DocumentChunk {
   documentId     String                @map("document_id")
   content    String
   chunkIndex Int                   @map("chunk_index")
-  embedding  String? @map("embedding")
+  embedding  Unsupported("vector") @map("embedding")
   tokenCount Int?                  @map("token_count")
   metadata   Json?                 @default("{}")
   createdAt  DateTime?             @default(now()) @map("created_at")
@@ -292,19 +292,19 @@ model Product {
   brand              String?
   rating             Float?
   version            Int                     @default(1)
-  search_vector      String?
-  embedding          String?
+  search_vector      Unsupported("tsvector")?
+  embedding          Unsupported("vector(384)")?
   Order              Order[]
   cartItems          CartItem[]
   product_embeddings ProductEmbedding[]
 
-  @@index([search_vector], map: "product_search_idx")
+  @@index([search_vector], type: Gin, map: "product_search_idx")
 }
 
 model user_embeddings {
   id           String                @id
   user_id      String
-  embedding    String?
+  embedding    Unsupported("vector")
   query_text   String
   context_type String
   context_id   String?

@@ -10,10 +10,14 @@
 import { SignJWT } from 'jose';
 
 function getSecret(): Uint8Array {
-  const secret =
-    process.env.AGENT_CORE_SECRET ||
-    process.env.AUTH_SECRET ||
-    process.env.NEXTAUTH_SECRET;
+  const explicit = process.env.AGENT_CORE_SECRET;
+  // In production the dedicated agent secret is mandatory. Falling back to
+  // the NextAuth secret would give the web session secret signing power over
+  // the agent boundary — reject that.
+  if (!explicit && process.env.NODE_ENV === 'production') {
+    throw new Error('AGENT_CORE_SECRET is required in production');
+  }
+  const secret = explicit || process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
   if (!secret) {
     throw new Error('AGENT_CORE_SECRET (or AUTH_SECRET) is required');
   }

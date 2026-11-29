@@ -89,7 +89,6 @@ export async function POST(req: NextRequest) {
       headers: {
         'Content-Type':     'application/json',
         'Authorization':    `Bearer ${agentToken}`,
-        'x-test-mode':      req.headers.get('x-test-mode') ?? '',
         'x-user-id':        userId,
         'x-role':           role,
         'x-org-id':         organizationId ?? '',

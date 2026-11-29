@@ -12,7 +12,9 @@
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user') THEN
-        CREATE ROLE app_user WITH LOGIN PASSWORD 'app_user_change_me' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+        -- Password MUST be overridden via secrets management before staging.
+        -- Default placeholder is intentionally weak and must not be used in production.
+        CREATE ROLE app_user WITH LOGIN PASSWORD 'CHANGE_ME_BEFORE_STAGING' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     END IF;
 END
 $$;
