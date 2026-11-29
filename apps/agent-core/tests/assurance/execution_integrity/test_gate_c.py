@@ -140,6 +140,15 @@ class TestApprovalBinding:
     def test_none_binding_invalid(self):
         assert not is_valid(None, "u1", "org-A", "refund", "t-1", {"amount": 500}, amount=500)
 
+    def test_consumed_approval_invalid(self):
+        b = create_binding(
+            actor_id="u1", organization_id="org-A", action="refund",
+            resource_id="t-1", params={"amount": 500}, amount=500,
+        )
+        assert b.consume() is True
+        assert b.consume() is False  # cannot reuse
+        assert not is_valid(b, "u1", "org-A", "refund", "t-1", {"amount": 500}, amount=500)
+
 
 class TestPermissionRevocation:
     def test_revoked_membership_denied_at_execution(self):

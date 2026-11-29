@@ -13,7 +13,22 @@ class IdempotencyStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._results: dict[str, Any] = {}
+        self._claimed: set[str] = set()
         self._side_effect_counts: dict[str, int] = {}
+
+    def claim(self, key: str) -> bool:
+        """Atomically claim a key for execution.
+
+        Returns True if this caller won the claim (must execute and then
+        record the result), False if another caller already claimed it (must
+        return the cached result instead). This prevents the TOCTOU race where
+        two concurrent workers both see 'no cached result' and both execute.
+        """
+        with self._lock:
+            if key in self._claimed or key in self._results:
+                return False
+            self._claimed.add(key)
+            return True
 
     def get(self, key: str) -> Optional[Any]:
         with self._lock:
@@ -21,8 +36,13 @@ class IdempotencyStore:
 
     def record(self, key: str, result: Any) -> None:
         with self._lock:
-            if key not in self._results:
-                self._results[key] = result
+            self._results[key] = result
+            self._claimed.discard(key)
+
+    def release_claim(self, key: str) -> None:
+        """Release a claim without recording (e.g. on failure), allowing retry."""
+        with self._lock:
+            self._claimed.discard(key)
 
     def count_side_effect(self, key: str) -> int:
         with self._lock:
@@ -36,6 +56,7 @@ class IdempotencyStore:
     def clear(self) -> None:
         with self._lock:
             self._results.clear()
+            self._claimed.clear()
             self._side_effect_counts.clear()
 
 

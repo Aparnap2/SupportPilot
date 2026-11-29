@@ -190,3 +190,16 @@ tests. The remaining gap is the live adapter + the information/execution gates.
 Recommended next task: **wire tenant scope into the live Salesforce HTTP
 adapter** and **populate Gate A retrieval-isolation + evidence-backed answer
 tests**, then re-run the security suite against the composed stack.
+
+## 6. Known limitations (not yet hardened for production)
+
+- **Idempotency store is in-memory** (`src/support/idempotency.py`). It is
+  concurrency-safe (atomic `claim()`), but it is not durable across process
+  restarts and cannot coordinate across multiple workers. Production requires a
+  DB-backed `tool_execution` table with an atomic claim and durable result
+  recovery, plus reconciliation after ambiguous timeouts.
+- **Approval bindings are in-memory** and protected against concurrent reuse via
+  a `consumed` flag, but a process restart loses them. Production should
+  persist bindings with the same atomic-claim discipline.
+- **Arguments hash** uses `json.dumps(..., sort_keys=True, default=str)`, which
+  is canonical for JSON-serializable params; non-JSON values are stringified.

@@ -534,11 +534,22 @@ async def create_case(
         })
     try:
         idem_key = get_idempotency_key()
-        if idem_key:
-            cache_key = make_key(org_id, "create_case", idem_key)
+        cache_key = make_key(org_id, "create_case", idem_key) if idem_key else None
+
+        if cache_key is not None:
             cached = default_store.get(cache_key)
             if cached is not None:
                 return cached
+            if not default_store.claim(cache_key):
+                # Another worker won the claim; wait for its result.
+                import time
+                for _ in range(50):
+                    cached = default_store.get(cache_key)
+                    if cached is not None:
+                        return cached
+                    time.sleep(0.01)
+                # Fallback: execute anyway (should not happen in practice).
+                pass
 
         case = await client.create_case(subject, description, priority, account_id)
         # Tenant isolation: stamp the new record with the caller's org.
@@ -553,9 +564,7 @@ async def create_case(
             },
         })
 
-        if idem_key:
-            cache_key = make_key(org_id, "create_case", idem_key)
-            # Count the side effect only once.
+        if cache_key is not None:
             default_store.count_side_effect(cache_key)
             default_store.record(cache_key, result)
 

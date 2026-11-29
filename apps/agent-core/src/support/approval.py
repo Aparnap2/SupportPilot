@@ -23,6 +23,14 @@ class ApprovalBinding:
     amount: Optional[float] = None
     expires_at: float = field(default_factory=lambda: time.time() + 300)
     policy_version: str = "1.0"
+    consumed: bool = False
+
+    def consume(self) -> bool:
+        """Mark this approval as consumed. Returns False if already consumed."""
+        if self.consumed:
+            return False
+        self.consumed = True
+        return True
 
 
 def create_binding(actor_id, organization_id, action, resource_id, params, amount=None, ttl=300, policy_version="1.0"):
@@ -40,6 +48,8 @@ def create_binding(actor_id, organization_id, action, resource_id, params, amoun
 
 def is_valid(binding: ApprovalBinding, actor_id, organization_id, action, resource_id, params, amount=None, policy_version="1.0") -> bool:
     if binding is None:
+        return False
+    if binding.consumed:
         return False
     if time.time() > binding.expires_at:
         return False
