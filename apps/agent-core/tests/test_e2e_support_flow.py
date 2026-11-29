@@ -219,7 +219,7 @@ class TestEndToEndSupportFlow:
             "user_id": "test-e2e-user",
             "user_role": role,
             "step_count": 0,
-            "organization_id": "test-org",
+            "organization_id": "org-A",
         })
 
     async def test_full_support_flow(self):
@@ -353,7 +353,7 @@ class TestToolCallLoopDetection:
             "user_id": "test-e2e-user",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
-            "organization_id": "test-org",
+            "organization_id": "org-A",
         })
         msgs = result.get("messages", [])
         _print_trajectory("LOOP DIAGNOSTIC — Find open cases for Acme Corp", msgs)

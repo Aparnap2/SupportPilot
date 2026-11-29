@@ -352,7 +352,7 @@ class TestCompaction:
             "user_id": "agent@techtrend.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 8,
-            "organization_id": "test-org",
+            "organization_id": "org-A",
             "last_tool_result": None,
         }
 
@@ -384,7 +384,7 @@ class TestCompaction:
             "user_id": "agent@techtrend.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 2,
-            "organization_id": "test-org",
+            "organization_id": "org-A",
             "last_tool_result": None,
         }
         result = asyncio.run(summarize_conversation(state))
@@ -406,7 +406,7 @@ class TestStatePersistence:
             "user_id": "test@test.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
-            "organization_id": "test-org",
+            "organization_id": "org-A",
             "last_tool_result": None,
         }
         assert isinstance(state["messages"], list)

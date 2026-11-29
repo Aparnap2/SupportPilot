@@ -242,7 +242,7 @@ def build_state(
     messages: list | None = None,
     user_id: str = "test@example.com",
     user_role: str = "SUPPORT_AGENT",
-    organization_id: str = "test-org",
+    organization_id: str = "org-A",
     step_count: int = 0,
     last_tool_result: dict | None = None,
     requires_approval: bool | None = None,

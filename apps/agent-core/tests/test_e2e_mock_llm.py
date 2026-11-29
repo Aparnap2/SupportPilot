@@ -305,7 +305,7 @@ class TestE2EFullGraph:
             "user_id": "test@example.com",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
-            "organization_id": "test-org",
+            "organization_id": "org-A",
         })
 
         messages = result.get("messages", [])

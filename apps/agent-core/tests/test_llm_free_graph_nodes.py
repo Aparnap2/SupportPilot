@@ -221,7 +221,7 @@ class TestLoadContextNode:
     def test_returns_state_unchanged_without_user_id(self):
         """State is returned as-is when user_id is missing."""
         state = {"messages": [], "step_count": 0,
-            "organization_id": "test-org", "user_role": None}
+            "organization_id": "org-A", "user_role": None}
         result = load_context_node(state)
         assert result is state or result == state
 

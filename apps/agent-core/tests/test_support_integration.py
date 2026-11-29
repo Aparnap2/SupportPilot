@@ -155,7 +155,7 @@ class TestRealLLMIntegration:
             "user_id": "test-user",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
-            "organization_id": "test-org",
+            "organization_id": "org-A",
         })
 
         messages = result.get("messages", [])
@@ -174,7 +174,7 @@ class TestRealLLMIntegration:
             "user_id": "test-user",
             "user_role": "SUPPORT_AGENT",
             "step_count": 0,
-            "organization_id": "test-org",
+            "organization_id": "org-A",
         })
 
         messages = result.get("messages", [])
