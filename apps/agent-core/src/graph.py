@@ -612,6 +612,8 @@ async def proactive_scan_node(state: AgentState) -> dict:
 
     logger.info(f"Running proactive_scan for user={user_id} dept={dept_id}")
 
+    from src.support.tenant_context import set_current_org_id, reset_current_org_id
+    _tok = set_current_org_id(state.get("organization_id"))
     try:
         result = await proactive_scan.ainvoke({"department_id": dept_id})
         # result is already a JSON string (proactive_scan returns json.dumps(...))
@@ -625,6 +627,8 @@ async def proactive_scan_node(state: AgentState) -> dict:
     except Exception as e:
         logger.error(f"proactive_scan failed: {e}")
         return {}
+    finally:
+        reset_current_org_id(_tok)
 
 
 async def execute_fix_node(state: AgentState) -> dict:

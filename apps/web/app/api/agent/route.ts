@@ -71,6 +71,9 @@ export async function POST(req: NextRequest) {
   // The agent-core router reads body.configurable.role for tool filtering.
   const proxiedBody = {
     ...body,
+    user_id: userId,
+    role: role,
+    organization_id: organizationId ?? '',
     configurable: {
       ...(body.configurable as Record<string, unknown> | undefined),
       role: role,
