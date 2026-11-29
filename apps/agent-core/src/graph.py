@@ -428,6 +428,22 @@ class RoleAwareToolNode(ToolNode):
         allowed_calls = [tc for tc in all_tool_calls if tc["name"] in allowed_names]
         blocked_calls = [tc for tc in all_tool_calls if tc["name"] not in allowed_names]
 
+        from src.security.policy import Actor, pre_check
+        actor = Actor(
+            user_id=str(state.get("user_id") or ""),
+            role=str(user_role) if user_role else "unknown",
+            organization_id=state.get("organization_id"),
+            membership_active=True,
+        )
+        policy_blocked = [
+            tc for tc in all_tool_calls
+            if tc["name"] not in {b["name"] for b in blocked_calls}
+            and not pre_check(actor, tc["name"])
+        ]
+        if policy_blocked:
+            blocked_calls = blocked_calls + policy_blocked
+            allowed_calls = [tc for tc in allowed_calls if tc not in policy_blocked]
+
         # Log security warning for every blocked call — this is the audit trail
         if blocked_calls:
             logger.warning(
@@ -499,6 +515,28 @@ class RoleAwareToolNode(ToolNode):
         allowed_calls = [tc for tc in all_tool_calls if tc["name"] in allowed_names]
         blocked_calls = [tc for tc in all_tool_calls if tc["name"] not in allowed_names]
 
+        # Policy enforcement point: identity/tenant/role gate runs independently
+        # of the LLM. Blocks calls when identity or tenant context is missing.
+        from src.security.policy import Actor, pre_check
+        actor = Actor(
+            user_id=str(state.get("user_id") or ""),
+            role=str(user_role) if user_role else "unknown",
+            organization_id=state.get("organization_id"),
+            membership_active=True,
+        )
+        policy_blocked = [
+            tc for tc in all_tool_calls
+            if tc["name"] not in {b["name"] for b in blocked_calls}
+            and not pre_check(actor, tc["name"])
+        ]
+        if policy_blocked:
+            blocked_calls = blocked_calls + policy_blocked
+            allowed_calls = [tc for tc in allowed_calls if tc not in policy_blocked]
+            logger.warning(
+                f"SECURITY: Policy blocked {len(policy_blocked)} tool call(s) "
+                f"for actor '{actor.user_id}': {[bc['name'] for bc in policy_blocked]}"
+            )
+
         if blocked_calls:
             logger.warning(
                 f"SECURITY: Blocked {len(blocked_calls)} tool call(s) "
@@ -515,7 +553,7 @@ class RoleAwareToolNode(ToolNode):
                             f"for role '{user_role}'."
                         ),
                         "tool_name": tc["name"],
-                        "blocked_by_role": True,
+                        "blocked_by_policy": True,
                     }),
                     name=tc["name"],
                     tool_call_id=tc["id"],

@@ -242,6 +242,7 @@ def build_state(
     messages: list | None = None,
     user_id: str = "test@example.com",
     user_role: str = "SUPPORT_AGENT",
+    organization_id: str = "test-org",
     step_count: int = 0,
     last_tool_result: dict | None = None,
     requires_approval: bool | None = None,
@@ -256,6 +257,7 @@ def build_state(
         "messages": messages or [],
         "user_id": user_id,
         "user_role": user_role,
+        "organization_id": organization_id,
         "step_count": step_count,
     }
     if last_tool_result is not None:

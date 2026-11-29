@@ -159,10 +159,44 @@ def can(
     return True
 
 
-def require(actor, action, resource, context=None) -> None:
-    """Hard-fail variant for call sites that want an exception."""
-    if not can(actor, action, resource, context):
-        raise PolicyDenied(
-            f"Denied: {actor.role} may not {action.value} "
-            f"{resource.type}:{resource.id}"
-        )
+# Tool name → action mapping. Used by the runtime PEP to decide which
+# action a tool call represents. Tools not listed default to READ.
+TOOL_ACTION: dict[str, Action] = {
+    "search_salesforce_cases": Action.READ,
+    "get_case_details": Action.READ,
+    "get_customer_context": Action.READ,
+    "search_knowledge_base": Action.READ,
+    "search_similar_tickets": Action.READ,
+    "proactive_scan": Action.READ,
+    "draft_case_reply": Action.UPDATE,
+    "create_case": Action.CREATE,
+    "update_case": Action.UPDATE,
+    "escalate_case": Action.ESCALATE,
+    "send_case_reply": Action.SEND,
+    "approve_fix": Action.APPROVE_FIX,
+}
+
+
+def action_for_tool(tool_name: str) -> Action:
+    return TOOL_ACTION.get(tool_name, Action.READ)
+
+
+def pre_check(actor: Actor, tool_name: str) -> bool:
+    """Runtime gate used before a tool executes.
+
+    Checks identity, tenant, membership, and role→action permission. It does
+    NOT verify the resource (that happens post-fetch via check_resource).
+    """
+    action = action_for_tool(tool_name)
+    # Synthetic resource scoped to the actor's org: passes tenant isolation
+    # trivially, so pre_check only gates on identity/role.
+    resource = Resource(
+        type=ResourceType.TICKET, id="*", organization_id=actor.organization_id
+    )
+    return can(actor, action, resource)
+
+
+def check_resource(actor: Actor, action: Action, resource: Resource, context=None) -> bool:
+    """Post-fetch gate: verify the actual resource belongs to the actor's
+    tenant and satisfies action constraints."""
+    return can(actor, action, resource, context)
