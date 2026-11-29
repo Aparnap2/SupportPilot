@@ -486,9 +486,12 @@ class RoleAwareToolNode(ToolNode):
         original_tool_calls = original_ai_msg.tool_calls
         original_ai_msg.tool_calls = allowed_calls
 
+        from src.support.tenant_context import set_current_org_id, reset_current_org_id
+        _tok = set_current_org_id(state.get("organization_id"))
         try:
             result = super()._func(input, config, runtime)
         finally:
+            reset_current_org_id(_tok)
             original_ai_msg.tool_calls = original_tool_calls
 
         # Prepend error messages so the LLM sees role violations immediately
@@ -573,9 +576,12 @@ class RoleAwareToolNode(ToolNode):
         original_tool_calls = original_ai_msg.tool_calls
         original_ai_msg.tool_calls = allowed_calls
 
+        from src.support.tenant_context import set_current_org_id, reset_current_org_id
+        _tok = set_current_org_id(state.get("organization_id"))
         try:
             result = await super()._afunc(input, config, runtime)
         finally:
+            reset_current_org_id(_tok)
             original_ai_msg.tool_calls = original_tool_calls
 
         if input_type == "list":

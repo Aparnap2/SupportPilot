@@ -161,6 +161,10 @@ _RESOLVED_DATES = [
 
 _SATISFACTION_RATINGS = [4, 5, 3]
 
+# Tenant tags for mock data: cases/articles are split across two orgs so
+# cross-tenant isolation can be exercised deterministically.
+_MOCK_ORGS = ["org-A", "org-B"]
+
 
 class MockSalesforceClient:
     """
@@ -231,6 +235,7 @@ class MockSalesforceClient:
             "phone": f"+1-555-{1000 + index:04d}",
             "createdDate": "2026-04-01T08:00:00Z",
             "lastModifiedDate": now,
+            "organization_id": _MOCK_ORGS[index % len(_MOCK_ORGS)],
         }
 
     def _get_first_case_id(self) -> str:
@@ -426,14 +431,17 @@ class MockSalesforceClient:
         # ── mock mode ─────────────────────────────────────────
         query_lower = query.lower()
         results = []
-        for article in _KNOWLEDGE_ARTICLES:
+        for i, article in enumerate(_KNOWLEDGE_ARTICLES):
+            article.setdefault("organization_id", _MOCK_ORGS[i % len(_MOCK_ORGS)])
             if query_lower in article["title"].lower() or query_lower in article["category"].lower():
                 results.append(article)
 
         # Return at least 2 results for testing
         if not results:
-            results = _KNOWLEDGE_ARTICLES[:2]
+            results = [_KNOWLEDGE_ARTICLES[i] for i in range(min(2, len(_KNOWLEDGE_ARTICLES)))]
 
+        for r in results:
+            r.setdefault("organization_id", _MOCK_ORGS[_KNOWLEDGE_ARTICLES.index(r) % len(_MOCK_ORGS)])
         return results
 
     async def search_similar_tickets(self, query: str) -> list[dict[str, Any]]:
@@ -449,6 +457,7 @@ class MockSalesforceClient:
         return [
             {
                 "id": "500100",
+                "organization_id": _MOCK_ORGS[0],
                 "caseNumber": "CAS-2026-0100",
                 "subject": _RESOLVED_CASE_SUBJECTS[0],
                 "resolution": _RESOLUTIONS[0],
@@ -457,6 +466,7 @@ class MockSalesforceClient:
             },
             {
                 "id": "500101",
+                "organization_id": _MOCK_ORGS[1],
                 "caseNumber": "CAS-2026-0101",
                 "subject": _RESOLVED_CASE_SUBJECTS[1],
                 "resolution": _RESOLUTIONS[1],
@@ -465,6 +475,7 @@ class MockSalesforceClient:
             },
             {
                 "id": "500102",
+                "organization_id": _MOCK_ORGS[0],
                 "caseNumber": "CAS-2026-0102",
                 "subject": _RESOLVED_CASE_SUBJECTS[2],
                 "resolution": _RESOLUTIONS[2],

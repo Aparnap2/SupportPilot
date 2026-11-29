@@ -17,6 +17,30 @@ from langchain_core.tools import tool
 from langfuse import observe, get_client
 
 from src.dependencies import get_salesforce_client
+from src.support.tenant_context import get_current_org_id
+
+
+def _tenant_required_error() -> str:
+    """Returned when a tool is invoked without a verified tenant context."""
+    return json.dumps({
+        "error": "tenant_context_required",
+        "message": "This tool cannot execute without a verified organization context.",
+        "__ui__": {
+            "name": "error-display",
+            "props": {"message": "Tenant context required."},
+        },
+    })
+
+
+def _org_mismatch_error(resource_id: str) -> str:
+    return json.dumps({
+        "error": "not_found",
+        "message": f"Resource '{resource_id}' was not found.",
+        "__ui__": {
+            "name": "error-display",
+            "props": {"message": f"Resource not found: {resource_id}"},
+        },
+    })
 
 
 # ─────────────────────────────────────────────────────────
@@ -34,6 +58,14 @@ async def search_salesforce_cases(
     Supports natural language queries and structured filters (status, priority, owner, accountName).
     Returns up to 10 matching cases with key details for review.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -45,6 +77,8 @@ async def search_salesforce_cases(
         })
     try:
         results = await client.search_cases(query, filters)
+        # Tenant isolation: only return records belonging to this org.
+        results = [r for r in results if r.get("organization_id") == org_id]
         get_client().update_current_generation(
             input={"query": query, "filters": filters},
             output={"count": len(results)},
@@ -89,6 +123,10 @@ async def get_case_details(case_id: str) -> str:
     Returns all case fields including description, account, contact, and history.
     Raises a helpful error if the case_id is not found.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -100,6 +138,9 @@ async def get_case_details(case_id: str) -> str:
         })
     try:
         case = await client.get_case_details(case_id)
+        # Tenant isolation: a foreign case must look like "not found".
+        if isinstance(case, dict) and case.get("organization_id") not in (None, org_id):
+            raise ValueError(f"Case not found: {case_id}")
         get_client().update_current_generation(
             input={"case_id": case_id},
             output={"case_found": True},
@@ -153,6 +194,10 @@ async def get_customer_context(account_id: str) -> str:
     Returns account info, primary contact, open cases, and recent interactions
     to provide a 360-degree view of the customer.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -219,6 +264,14 @@ async def search_knowledge_base(
     Returns articles with title, excerpt, category, and relevance score.
     Useful for finding known solutions, troubleshooting guides, and best practices.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -230,6 +283,8 @@ async def search_knowledge_base(
         })
     try:
         results = await client.search_knowledge_base(query)
+        # Tenant isolation: only articles belonging to this org.
+        results = [r for r in results if r.get("organization_id") == org_id]
 
         if category:
             results = [
@@ -292,6 +347,10 @@ async def search_similar_tickets(query: str) -> str:
     Returns resolved cases with resolution description and satisfaction rating.
     Helps agents find proven solutions from previously closed tickets.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -303,6 +362,8 @@ async def search_similar_tickets(query: str) -> str:
         })
     try:
         results = await client.search_similar_tickets(query)
+        # Tenant isolation.
+        results = [r for r in results if r.get("organization_id") == org_id]
         get_client().update_current_generation(
             input={"query": query},
             output={"count": len(results)},
@@ -352,6 +413,10 @@ async def draft_case_reply(
     Supports tone options: 'professional' (default), 'empathetic', or 'urgent'.
     Provide optional 'context' string for additional issue-specific guidance.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -362,7 +427,17 @@ async def draft_case_reply(
             },
         })
     try:
+        # Tenant isolation: verify the case belongs to this org before drafting.
+        try:
+            case_check = await client.get_case_details(case_id)
+            if isinstance(case_check, dict) and case_check.get("organization_id") not in (None, org_id):
+                raise ValueError(f"Case not found: {case_id}")
+        except ValueError:
+            raise
+
         kb_articles = await client.search_knowledge_base(case_id)
+        # Tenant isolation: only articles from this org.
+        kb_articles = [a for a in kb_articles if a.get("organization_id") == org_id]
 
         draft_context: dict[str, Any] = {}
         if context:
@@ -439,6 +514,10 @@ async def create_case(
     Priority options: 'Low', 'Medium' (default), 'High', 'Critical'.
     Returns the created case with a generated ID and case number.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -450,6 +529,9 @@ async def create_case(
         })
     try:
         case = await client.create_case(subject, description, priority, account_id)
+        # Tenant isolation: stamp the new record with the caller's org.
+        if isinstance(case, dict):
+            case["organization_id"] = org_id
         get_client().update_current_generation(
             input={"subject": subject, "priority": priority},
             output={"case_created": True},
@@ -489,6 +571,10 @@ async def update_case(case_id: str, fields: dict[str, Any]) -> str:
     Returns the updated case along with a list of changed fields
     so the agent can confirm what was modified.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -500,6 +586,9 @@ async def update_case(case_id: str, fields: dict[str, Any]) -> str:
         })
     try:
         old_case = await client.get_case_details(case_id)
+        # Tenant isolation: cannot update a foreign case.
+        if isinstance(old_case, dict) and old_case.get("organization_id") not in (None, org_id):
+            raise ValueError(f"Case not found: {case_id}")
         old_snapshot = {k: old_case.get(k) for k in fields.keys()}
 
         updated = await client.update_case(case_id, fields)
@@ -572,6 +661,10 @@ async def escalate_case(
     Optional 'requested_action' specifies what follow-up action is needed from the approver.
     Returns escalation confirmation with status and reference details.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -583,6 +676,8 @@ async def escalate_case(
         })
     try:
         case = await client.get_case_details(case_id)
+        if isinstance(case, dict) and case.get("organization_id") not in (None, org_id):
+            raise ValueError(f"Case not found: {case_id}")
 
         escalation = await client.escalate_case(case_id, reason)
 
@@ -650,6 +745,10 @@ async def send_case_reply(
     Channel options: 'email' (default), 'portal', 'chat'.
     Returns confirmation with case update details.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -661,6 +760,8 @@ async def send_case_reply(
         })
     try:
         case = await client.get_case_details(case_id)
+        if isinstance(case, dict) and case.get("organization_id") not in (None, org_id):
+            raise ValueError(f"Case not found: {case_id}")
 
         await client.send_reply(case_id, message, channel)
 
@@ -728,6 +829,10 @@ async def proactive_scan() -> str:
     items, and other anomalies. Returns structured JSON with issues detected
     and proposed diagnostic actions.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({
@@ -980,6 +1085,10 @@ async def approve_fix(case_id: str, actions: list[dict]) -> str:
     Actions: [{step: 1, tool: "update_case", params: {...}}, ...]
     Returns result with per-action status.
     """
+    org_id = get_current_org_id()
+    if not org_id:
+        return _tenant_required_error()
+
     client = get_salesforce_client()
     if client is None:
         return json.dumps({

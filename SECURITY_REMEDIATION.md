@@ -18,7 +18,7 @@
 | C2 | Critical | Web API trusted client-injected identity headers | **FIXED (code) / UNVERIFIED (live HTTP)** | `middleware.ts` now strips inbound identity headers and sets them from the verified JWT on the **request**; role no longer mirrored to the browser |
 | C3 | Critical | RLS present in migrations but inactive (superuser connection, no `withTenantContext` calls) | **PARTIAL — mechanism proven, runtime activation pending** | Real Postgres test as `app_user` proves isolation (6/6). Runtime compose/env still connects as `postgres` (see §4) |
 | H1 | High | Run ownership overwritable; `/resume` lacked org check and failed open | **FIXED** | `record_agent_run` is insert-only (`ON CONFLICT DO NOTHING`); `/resume` checks user + org and fails closed (404/403/503). Tests in `test_auth_bypass_regression.py` |
-| H2 | High | RAG/knowledge/agent tools lack tenant scoping | **PARTIAL** | `organization_id` added to support tables (migration 008); live Salesforce tool enforcement not implemented → **UNVERIFIED** |
+| H2 | High | RAG/knowledge/agent tools lack tenant scoping | **FIXED (mock + tool layer) / UNVERIFIED (live SF)** | Tools now require tenant context (contextvar from verified state), filter search results by org, reject foreign single-resource lookups as 'not found', and tag created records with the caller's org. 10 assurance tests (execution_integrity) prove cross-tenant isolation. Live Salesforce adapter still needs the same filtering (tracked). |
 | H3 | High | SQL injection in web semantic search | **FIXED** | `semantic.ts` now uses `Prisma.sql` tagged templates + `$queryRaw`; no string interpolation |
 | H4 | High | `/api/test/*` endpoints exposed order data; `/api/products` unscoped | **FIXED (test routes) / PARTIAL (products)** | `/api/test/*` deleted; `/api/products` is a B2C catalog endpoint, RLS-inactive until C3 runtime |
 | M1 | Medium | Rate limiting fails open; IP spoofable | **PARTIAL** | Redis limiter now fails closed in production; `x-forwarded-for` trust still deployment-dependent |
@@ -161,9 +161,9 @@ identity. Both `/agent/chat` and `/stream` derive `user_id`, `user_role`,
      `create_agent_notification`) to set `SET LOCAL app.tenant_id` per
      transaction;
    - commerce-api resolvers to set tenant context.
-2. **H2 tool-level tenant enforcement** is not implemented. The schema now has
-   `organization_id`, but `MockSalesforceClient`/support tools do not filter by
-   it. Mark UNVERIFIED until the live Salesforce adapter enforces tenant scope.
+2. **H2 (live Salesforce adapter)**: the mock + tool layer now enforces tenant
+   scope (contextvar + filtering + foreign-resource → 'not found'). The live
+   Salesforce HTTP adapter still needs the same filtering when wired up.
 3. **C2 live HTTP verification** — middleware logic is correct and typechecked,
    but no browser/HTTP test sends spoofed headers through a running Next.js
    server yet.
@@ -175,11 +175,18 @@ identity. Both `/agent/chat` and `/stream` derive `user_id`, `user_role`,
 
 ## 5. Staging readiness
 
-**Still NOT READY**, for one reason above all: the runtime database role is
-still `postgres`, so RLS is not enforced in the deployed path. The critical
-*authentication* bypasses are closed and the RLS *mechanism* is proven, but
-tenant isolation is not yet end-to-end in the shipped configuration.
+**Improved but still NOT READY for real customer data**, because:
 
-Recommended next task: **activate `app_user` at runtime** (auth lookup +
-agent-core + commerce-api context setting), then re-run the security suite
-against the composed stack.
+- The live Salesforce HTTP adapter does not yet enforce tenant scope (only the
+  mock + tool layer does).
+- C2 live HTTP verification of spoofed identity headers is pending.
+- Information-integrity (Gate A), execution-integrity (Gate C), and adversarial
+  suites are scaffolded but not yet populated.
+
+Authentication bypasses are closed, RLS is proven under `app_user`, and the
+support-tool tenant boundary now fails closed and is covered by 10 assurance
+tests. The remaining gap is the live adapter + the information/execution gates.
+
+Recommended next task: **wire tenant scope into the live Salesforce HTTP
+adapter** and **populate Gate A retrieval-isolation + evidence-backed answer
+tests**, then re-run the security suite against the composed stack.

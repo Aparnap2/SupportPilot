@@ -11,6 +11,15 @@ os.environ.setdefault(
 )
 # agent-core verifies agent tokens with AGENT_CORE_SECRET (see auth/jwt.py).
 os.environ.setdefault("AGENT_CORE_SECRET", "test-agent-core-secret")
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def _default_tenant_context():
+    from src.support.tenant_context import set_current_org_id, reset_current_org_id
+    token = set_current_org_id("org-A")
+    yield
+    reset_current_org_id(token)
 os.environ.setdefault(
     "DATABASE_URL", "postgresql://supabase_admin:postgres@localhost:5433/postgres"
 )
