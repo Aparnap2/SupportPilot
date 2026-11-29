@@ -6,7 +6,11 @@ import asyncpg
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Set required env vars before any import
-os.environ.setdefault("JWT_SECRET", "test-secret-change-in-prod")
+os.environ.setdefault(
+    "JWT_SECRET", "test-secret-change-in-prod-0123456789abcdef"
+)
+# agent-core verifies agent tokens with AGENT_CORE_SECRET (see auth/jwt.py).
+os.environ.setdefault("AGENT_CORE_SECRET", "test-agent-core-secret")
 os.environ.setdefault(
     "DATABASE_URL", "postgresql://supabase_admin:postgres@localhost:5433/postgres"
 )
@@ -30,6 +34,41 @@ def event_loop():
     loop = policy.new_event_loop()
     yield loop
     loop.close()
+
+
+@pytest.fixture
+def auth_headers():
+    """Mint a valid agent token for tests.
+
+    Identity (user, role, org) comes from the signed token — never from the
+    request body. Tests that need a specific role pass it here.
+    """
+    import time
+    from jose import jwt
+
+    def _make(
+        user_id: str = "test-user-id",
+        role: str = "TEAM_LEAD",
+        organization_id: str = "test-org",
+        org_role: str = "SUPPORT_AGENT",
+    ) -> dict[str, str]:
+        now = int(time.time())
+        claims = {
+            "userId": user_id,
+            "role": role,
+            "organizationId": organization_id,
+            "orgRole": org_role,
+            "iss": "supportpilot-web",
+            "aud": "supportpilot-agent-core",
+            "iat": now,
+            "exp": now + 600,
+        }
+        token = jwt.encode(
+            claims, os.environ["AGENT_CORE_SECRET"], algorithm="HS256"
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    return _make
 
 
 _test_conn = None

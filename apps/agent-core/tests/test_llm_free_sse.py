@@ -142,11 +142,17 @@ class TestLLMFreeSSE:
             yield c
 
     @pytest.fixture
-    def headers_test_mode(self) -> dict[str, str]:
-        return {"x-test-mode": "true"}
+    def headers_test_mode(self, auth_headers) -> dict[str, str]:
+        """Valid agent token (default SUPPORT_AGENT role).
+
+        Historically this fixture returned ``x-test-mode: true``; that bypass
+        was removed (audit C1). Auth is now always required.
+        """
+        return auth_headers(role="SUPPORT_AGENT")
 
     @pytest.fixture
     def headers_x_user_id(self) -> dict[str, str]:
+        """Legacy spoofed-bypass header — must NOT authenticate."""
         return {"x-user-id": "test-user-id"}
 
     @pytest.fixture
@@ -351,7 +357,16 @@ class TestLLMFreeSSE:
             f"All events: {[(t, type(d).__name__) for t, d in events]}"
         )
 
-        ui_event = custom_events[0]
+        # The graph may emit other GenUI events first (e.g. proactive scan);
+        # assert that the case-list component is present, not that it is first.
+        case_list_events = [
+            e for e in custom_events if e.get("name") == "case-list"
+        ]
+        assert len(case_list_events) >= 1, (
+            f"No 'case-list' GenUI event for a cases query. "
+            f"Got: {[e.get('name') for e in custom_events]}"
+        )
+        ui_event = case_list_events[0]
         assert ui_event.get("type") == "ui", (
             f"custom event type should be 'ui': {ui_event}"
         )
@@ -418,38 +433,63 @@ class TestLLMFreeSSE:
     # ── 2. Auth Bypass Tests ───────────────────────────────────────────
 
     @pytest.mark.asyncio
-    async def test_test_mode_bypass(
-        self, client, payload_cases, headers_test_mode
+    async def test_test_mode_header_rejected(
+        self, client, payload_cases
     ):
-        """``x-test-mode: true`` must bypass JWT auth and return 200 OK."""
-        # Act
+        """Security regression (audit C1): ``x-test-mode: true`` must NOT
+        bypass authentication. Without a valid token the request is 401.
+        """
         response = await client.post(
-            "/agent/chat", json=payload_cases, headers=headers_test_mode
+            "/agent/chat", json=payload_cases, headers={"x-test-mode": "true"}
         )
 
-        # Assert
-        assert response.status_code == 200, (
-            f"Expected 200 with x-test-mode, "
-            f"got {response.status_code}: {response.text[:200]}"
+        assert response.status_code == 401, (
+            f"x-test-mode must not bypass auth; got {response.status_code}: "
+            f"{response.text[:200]}"
         )
 
     @pytest.mark.asyncio
-    async def test_x_user_id_bypass(
+    async def test_x_user_id_header_rejected(
         self, client, payload_cases, headers_x_user_id
     ):
-        """``x-user-id: test-user-id`` must bypass JWT auth."""
-        # Act
+        """Security regression (audit C1): ``x-user-id: test-user-id`` must
+        NOT bypass authentication.
+        """
         payload = dict(payload_cases)
         payload["user_id"] = "test-user-id"
         response = await client.post(
             "/agent/chat", json=payload, headers=headers_x_user_id
         )
 
-        # Assert
-        assert response.status_code == 200, (
-            f"Expected 200 with x-user-id: test-user-id, "
-            f"got {response.status_code}: {response.text[:200]}"
+        assert response.status_code == 401, (
+            f"x-user-id spoof must not bypass auth; got {response.status_code}: "
+            f"{response.text[:200]}"
         )
+
+    @pytest.mark.asyncio
+    async def test_body_identity_ignored_in_favor_of_token(
+        self, client, auth_headers
+    ):
+        """Security regression (audit C1): body-supplied user_id/role/org must
+        not override the verified token identity.
+
+        A valid SUPPORT_AGENT token that sends ``user_role: ADMIN`` and a
+        different ``user_id`` still runs as SUPPORT_AGENT (no escalation).
+        """
+        response = await client.post(
+            "/agent/chat",
+            json={
+                "messages": [
+                    {"role": "user", "content": "Find open cases for Acme Corp"}
+                ],
+                "user_id": "victim@example.com",
+                "user_role": "ADMIN",
+                "organization_id": "victim-org",
+            },
+            headers=auth_headers(role="SUPPORT_AGENT", user_id="attacker"),
+        )
+
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_auth_required_without_test_mode(

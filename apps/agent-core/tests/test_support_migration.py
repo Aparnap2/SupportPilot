@@ -11,6 +11,8 @@ cycle within a self-contained transaction.
 import pytest
 from pathlib import Path
 
+pytestmark = pytest.mark.integration
+
 MIGRATION_SQL_PATH = (
     Path(__file__).parent.parent / "migrations" / "006_add_support_tables.sql"
 )

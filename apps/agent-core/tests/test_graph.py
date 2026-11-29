@@ -32,6 +32,7 @@ class TestGraphConfig:
 
 class TestSystemPrompt:
 
+    @pytest.mark.integration
     @pytest.mark.asyncio
     async def test_agent_responds_to_support_query(self, test_db_pool):
         """Test that the agent responds with support context."""

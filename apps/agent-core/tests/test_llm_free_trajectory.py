@@ -42,6 +42,20 @@ from tests.llm_free.fixtures import (
 )
 
 
+def _non_proactive(messages: list[Any]) -> list[Any]:
+    """Drop the auto-injected ``proactive_scan`` ToolMessage.
+
+    The graph runs proactive_scan on conversation start, so every invocation
+    carries one extra tool message that is not part of the tool trajectory
+    under test.
+    """
+    return [m for m in messages if getattr(m, "name", "") != "proactive_scan"]
+
+
+def _tool_msgs(messages: list[Any]) -> list[Any]:
+    return [m for m in _non_proactive(messages) if getattr(m, "type", "") == "tool"]
+
+
 # ── Inline fixture definitions ─────────────────────────────────────
 # These mirror the fixtures in tests/llm_free/fixtures.py but are
 # defined here because pytest only auto-discovers fixtures from
@@ -195,7 +209,7 @@ class TestTrajectoryNoTool:
 
         assert result["step_count"] == 1
         # user msg + ai response = 2
-        assert len(result["messages"]) == 2
+        assert len(_non_proactive(result["messages"])) == 2
         last = result["messages"][-1]
         assert hasattr(last, "content") and last.content
         assert last.type == "ai"
@@ -299,7 +313,7 @@ class TestTrajectorySingleTool:
             "step_count": 0,
         })
 
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) >= 2, "Expected at least 2 ToolMessages for 2 tool calls"
         assert result["step_count"] == 2
 
@@ -341,7 +355,7 @@ class TestTrajectorySingleTool:
             "step_count": 0,
         })
 
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) == 0
         assert result["step_count"] == 1
 
@@ -378,7 +392,7 @@ class TestTrajectoryEscalateHITL:
         # The graph may have ended with an interrupt — check for approval context
         assert result.get("requires_approval") is not None
         # Check that the escalate tool was called
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) >= 1
 
     async def test_approval_gate_interrupts_execution(self, mock_llm_env) -> None:
@@ -515,7 +529,7 @@ class TestTrajectoryAutoTerminate:
         # Agent runs once (incrementing to 6), then should_continue sees >=5 → END
         assert result["step_count"] == 6
         # No ToolMessages should exist because tools were never reached
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) == 0
 
     @LLM_MODE_SINGLE
@@ -535,7 +549,7 @@ class TestTrajectoryAutoTerminate:
             "Step count should be at least 4 after agent runs"
         )
         # Tools should have been reached (step_count after agent =4, which is <5)
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) >= 1
 
     @LLM_MODE_SINGLE
@@ -552,7 +566,7 @@ class TestTrajectoryAutoTerminate:
         })
 
         assert result["step_count"] == 5
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) == 0, "Tools should NOT run when step_count=4 (→5 ≥5)"
 
     @LLM_MODE_SINGLE
@@ -573,7 +587,7 @@ class TestTrajectoryAutoTerminate:
         assert len(ai_msgs) == 1, (
             "Agent only runs once due to step_count termination"
         )
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) == 0, "ToolNode should NOT be invoked"
 
 
@@ -742,7 +756,7 @@ class TestTrajectoryErrorPropagation:
             "step_count": 0,
         })
 
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) >= 1, "Tool should have been called"
 
         # The ToolMessage content should contain an error indicator
@@ -775,7 +789,7 @@ class TestTrajectoryErrorPropagation:
             "step_count": 0,
         })
 
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) >= 1
 
         tool_content = tool_msgs[0].content if hasattr(tool_msgs[0], "content") else ""
@@ -800,7 +814,7 @@ class TestTrajectoryErrorPropagation:
             "step_count": 0,
         })
 
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) >= 2, "Both tools should have been called"
 
         # At least one should contain "cases" (success)
@@ -845,7 +859,7 @@ class TestTrajectoryEdgeCases:
         })
 
         assert result["step_count"] == 1
-        assert len(result["messages"]) == 2
+        assert len(_non_proactive(result["messages"])) == 2
 
     @LLM_MODE_SINGLE
     async def test_user_role_support_ops_readonly_tools(self, mock_llm_tools) -> None:
@@ -864,7 +878,7 @@ class TestTrajectoryEdgeCases:
         })
 
         # Should have completed a tool cycle
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) >= 1
 
     async def test_graph_reenters_agent_after_tool_error(self, mock_llm_env) -> None:
@@ -906,7 +920,7 @@ class TestTrajectoryEdgeCases:
             "step_count": 0,
         })
 
-        tool_msgs = [m for m in result["messages"] if getattr(m, "type", "") == "tool"]
+        tool_msgs = _tool_msgs(result["messages"])
         assert len(tool_msgs) >= 2, (
             f"Expected ≥2 ToolMessages for 2 tool calls, got {len(tool_msgs)}"
         )
@@ -946,7 +960,7 @@ class TestTrajectoryEdgeCases:
         })
 
         assert result["step_count"] == 1
-        assert len(result["messages"]) == 2
+        assert len(_non_proactive(result["messages"])) == 2
 
 
 # ═══════════════════════════════════════════════════════════════════════

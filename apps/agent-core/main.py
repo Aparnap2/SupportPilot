@@ -56,24 +56,19 @@ async def stream_chat(request: Request, body: StreamRequest):
         else:
             lc_messages.append(AIMessage(content=m.content))
 
-    # Derive identity from the verified agent token when present; fall back to
-    # the request body only in test mode (x-test-mode header).
-    test_mode = request.headers.get("x-test-mode") == "true"
+    # Identity is ALWAYS derived from the verified agent token. No bypass.
     auth_header = request.headers.get("authorization", "")
-    user_id = body.user_id
-    user_role = body.role or "SUPPORT_AGENT"
-    org_id = body.organization_id
+    if not auth_header:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        from auth.jwt import verify_token
+        payload = verify_token(auth_header)
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Invalid or expired token: {e}")
 
-    if not test_mode and auth_header:
-        try:
-            from auth.jwt import verify_token
-            payload = verify_token(auth_header)
-            user_id = payload.userId
-            user_role = payload.role or user_role
-            org_id = payload.organizationId or org_id
-        except Exception as e:
-            logger.warning(f"Token verification failed: {e}")
-            raise HTTPException(status_code=401, detail="Invalid or expired token")
+    user_id = payload.userId
+    user_role = payload.role or "SUPPORT_AGENT"
+    org_id = payload.organizationId
 
     config = {
         "configurable": {
@@ -96,7 +91,7 @@ async def stream_chat(request: Request, body: StreamRequest):
     stream = graph.astream(
         {
             "messages": lc_messages,
-            "user_id": body.user_id,
+            "user_id": user_id,
             "user_role": user_role,
             "step_count": 0,
         },
@@ -141,29 +136,33 @@ async def resume_approval(request: Request, body: ResumeRequest):
 
     # Verify the caller's identity before resuming a paused run.
     auth_header = request.headers.get("authorization", "")
-    test_mode = request.headers.get("x-test-mode") == "true"
-    caller_user_id = None
-    if not test_mode:
-        if not auth_header:
-            raise HTTPException(status_code=401, detail="Unauthorized")
-        try:
-            from auth.jwt import verify_token
-            payload = verify_token(auth_header)
-            caller_user_id = payload.userId
-        except Exception as e:
-            raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
+    if not auth_header:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        from auth.jwt import verify_token
+        payload = verify_token(auth_header)
+        caller_user_id = payload.userId
+        caller_org_id = payload.organizationId
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
 
-    # Ownership check: only the original run owner (or test mode) may resume.
-    if not test_mode and caller_user_id is not None:
-        try:
-            from db.client import get_agent_run_owner
-            owner = await get_agent_run_owner(body.thread_id)
-            if owner is not None and owner["user_id"] != caller_user_id:
-                raise HTTPException(status_code=403, detail="Not authorized to resume this run")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.warning(f"Ownership check skipped (db unavailable): {e}")
+    # Ownership check: fail closed. If we cannot verify the owner, deny.
+    try:
+        from db.client import get_agent_run_owner
+        owner = await get_agent_run_owner(body.thread_id)
+    except Exception as e:
+        logger.error(f"Ownership lookup failed for thread {body.thread_id}: {e}")
+        raise HTTPException(
+            status_code=503, detail="Unable to verify run ownership"
+        )
+
+    if owner is None:
+        # Unknown thread — never allow resuming an unowned run.
+        raise HTTPException(status_code=404, detail="Run not found")
+    if owner["user_id"] != caller_user_id:
+        raise HTTPException(status_code=403, detail="Not authorized to resume this run")
+    if owner["organization_id"] and owner["organization_id"] != caller_org_id:
+        raise HTTPException(status_code=403, detail="Not authorized to resume this run")
 
     config = RunnableConfig(configurable={"thread_id": body.thread_id})
 

@@ -33,7 +33,7 @@ from src.support import (
     update_case,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 # ── Test constants matching MockSalesforceClient patterns ──────────
 VALID_CASE_ID = "500000000"       # 9-char ID starting with "500" → index 0

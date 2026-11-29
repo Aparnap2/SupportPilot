@@ -44,17 +44,16 @@ async def chat(request: Request, body: StreamRequest):
     - end: stream complete
     - error: error message
     """
-    # Check auth header (allow test mode without auth)
-    test_mode = request.headers.get("x-test-mode") == "true" or request.headers.get("x-user-id") == "test-user-id"
-    if not test_mode:
-        auth = request.headers.get("authorization")
-        if not auth:
-            raise HTTPException(status_code=401, detail="Unauthorized")
-        try:
-            from auth.jwt import verify_token
-            verify_token(auth)
-        except Exception as e:
-            raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
+    # Auth is always required. Identity is derived ONLY from the verified
+    # token — body-supplied user_id/role/org are never trusted.
+    auth = request.headers.get("authorization")
+    if not auth:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        from auth.jwt import verify_token
+        identity = verify_token(auth)
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
     
     try:
         # Convert messages to LangChain format
@@ -67,20 +66,12 @@ async def chat(request: Request, body: StreamRequest):
             elif msg.role == "assistant":
                 langchain_messages.append(AIMessage(content=msg.content))
         
-        # Build initial state — user_role can come from body.user_role
-        # or configurable.role (in order of precedence)
-        effective_role = (
-            body.user_role
-            or (body.configurable.get("role") if body.configurable else None)
-            or "SUPPORT_AGENT"
-        )
-        effective_org = (
-            body.organization_id
-            or (body.configurable.get("organization_id") if body.configurable else None)
-        )
+        # Identity comes from the verified token, never from the request body.
+        effective_role = identity.role or "SUPPORT_AGENT"
+        effective_org = identity.organizationId
         initial_state = {
             "messages": langchain_messages,
-            "user_id": body.user_id,
+            "user_id": identity.userId,
             "user_role": effective_role,
             "organization_id": effective_org,
             "step_count": 0,

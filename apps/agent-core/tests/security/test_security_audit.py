@@ -311,24 +311,30 @@ class TestSecurityAudit:
         
         Security: Prevents credential leakage and enables testing.
         """
-        from src.tools import ALL_TOOLS
-        
-        # Check that tools use get_salesforce_client() pattern
-        tools_with_direct_imports = []
-        
-        for tool in ALL_TOOLS:
-            # Get the source code of the tool function
-            if hasattr(tool, 'func'):
-                source = tool.func.__code__.co_consts
-                # This is a heuristic check
-                pass
-        
-        # This is a structural check - tools should use DI
-        # The actual verification is that tools use get_salesforce_client()
+        # Structural check: tools obtain their client through the DI accessor,
+        # never by instantiating a client (or reading credentials) directly.
         from src.dependencies import get_salesforce_client
-        
-        # Verify the DI pattern exists
+
         assert callable(get_salesforce_client), "Dependency injection pattern not found"
+
+        result = subprocess.run(
+            ["grep", "-rn", "get_salesforce_client", str(SRC_DIR)],
+            capture_output=True,
+            text=True,
+        )
+        assert "src/support/tools.py" in result.stdout, (
+            "Support tools must obtain the Salesforce client via DI"
+        )
+
+        # No tool module should construct MockSalesforceClient directly.
+        direct = subprocess.run(
+            ["grep", "-rn", "MockSalesforceClient(", str(SRC_DIR / "support")],
+            capture_output=True,
+            text=True,
+        )
+        assert not direct.stdout.strip(), (
+            f"Tools must not instantiate the client directly: {direct.stdout}"
+        )
 
 
 class TestOWASPTop10:
@@ -353,14 +359,21 @@ class TestOWASPTop10:
         
         Verify no sensitive data is logged or exposed.
         """
-        # Check that logging doesn't expose sensitive data
+        # Check that logging/printing doesn't expose password *variables*.
+        # Match actual log/print calls referencing a password value — not
+        # documentation or mock content that merely contains the word.
         result = subprocess.run(
-            ["grep", "-r", "-i", "log.*password", str(SRC_DIR)],
+            [
+                "grep",
+                "-rnE",
+                r"(logger|logging|print)\.?\w*\([^)]*(password|passwd|secret)\s*[=:,)]",
+                str(SRC_DIR),
+            ],
             capture_output=True,
             text=True,
         )
-        
-        assert not result.stdout, f"Passwords may be logged: {result.stdout}"
+
+        assert not result.stdout.strip(), f"Passwords may be logged: {result.stdout}"
 
     def test_a03_injection(self):
         """A03:2021 - Injection.

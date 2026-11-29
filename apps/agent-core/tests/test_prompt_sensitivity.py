@@ -66,7 +66,7 @@ class TestToolAssignment:
     # ── SUPPORT_TOOLS contains expected tools ──────────────
 
     def test_support_tools_contains_expected_tools(self):
-        """SUPPORT_TOOLS must contain all 9 expected support tools."""
+        """SUPPORT_TOOLS must contain all 12 expected support tools."""
         from src.support import SUPPORT_TOOLS
         names = [t.name for t in SUPPORT_TOOLS]
 
@@ -80,14 +80,17 @@ class TestToolAssignment:
             "create_case",
             "update_case",
             "escalate_case",
+            "send_case_reply",
+            "proactive_scan",
+            "approve_fix",
         ]
         for tool_name in expected:
             assert tool_name in names, (
                 f"SUPPORT_TOOLS is missing '{tool_name}'"
             )
 
-        assert len(SUPPORT_TOOLS) == 9, (
-            f"Expected 9 support tools, got {len(SUPPORT_TOOLS)}"
+        assert len(SUPPORT_TOOLS) == 12, (
+            f"Expected 12 support tools, got {len(SUPPORT_TOOLS)}"
         )
 
     # ── Each role's tools are a contiguous slice ────────────
@@ -113,15 +116,15 @@ class TestToolAssignment:
 
     # ── SLICE-based tool access ────────────────────────────
 
-    def test_support_ops_is_first_five_tools(self):
-        """SUPPORT_OPS must be the first 5 tools of SUPPORT_TOOLS."""
+    def test_support_ops_is_read_only_plus_proactive_scan(self):
+        """SUPPORT_OPS must be the first 5 (read-only) tools plus proactive_scan."""
         from src.tools import get_tools_for_role
         from src.support import SUPPORT_TOOLS
 
         ops_names = [t.name for t in get_tools_for_role("SUPPORT_OPS")]
-        expected = [t.name for t in SUPPORT_TOOLS[:5]]
+        expected = [t.name for t in SUPPORT_TOOLS[:5]] + ["proactive_scan"]
         assert ops_names == expected, (
-            f"SUPPORT_OPS tools must be SUPPORT_TOOLS[:5]. "
+            f"SUPPORT_OPS tools must be read-only + proactive_scan. "
             f"Got: {ops_names}, Expected: {expected}"
         )
 

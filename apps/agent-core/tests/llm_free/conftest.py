@@ -1,8 +1,8 @@
-"""Register llm_free fixtures for pytest discovery.
+"""Expose llm_free fixtures to pytest.
 
-Fixtures defined in ``tests/llm_free/fixtures.py`` (e.g. ``mock_llm_env``,
-``mock_llm_tools``) are registered here so pytest can discover them.
-Without this file, pytest only discovers fixtures in ``conftest.py`` files.
+``pytest_plugins`` is only allowed in the top-level conftest, so importing the
+fixture functions here (they become module attributes) is the supported way to
+register them for tests in this directory.
 """
 
-pytest_plugins = ["tests.llm_free.fixtures"]
+from tests.llm_free.fixtures import mock_llm_env, mock_llm_tools  # noqa: F401

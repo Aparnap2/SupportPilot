@@ -12,6 +12,8 @@ All tests use MockLLM to avoid real API calls.
 
 import pytest
 import asyncio
+
+pytestmark = [pytest.mark.integration, pytest.mark.slow]
 import time
 import sys
 import os

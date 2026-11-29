@@ -18,8 +18,16 @@ class TokenPayload(BaseModel):
 
 
 def _secret() -> str:
+    agent_secret = os.environ.get("AGENT_CORE_SECRET")
+    app_env = os.environ.get("APP_ENV", "development").lower()
+
+    # In production/staging the dedicated agent secret is mandatory; never
+    # fall back to the NextAuth session secret.
+    if not agent_secret and app_env in ("production", "staging"):
+        raise ValueError("AGENT_CORE_SECRET is required in production/staging")
+
     secret = (
-        os.environ.get("AGENT_CORE_SECRET")
+        agent_secret
         or os.environ.get("AUTH_SECRET")
         or os.environ.get("NEXTAUTH_SECRET")
     )
