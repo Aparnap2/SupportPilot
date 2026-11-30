@@ -1122,112 +1122,44 @@ def _init_execute_tool_map():
 @tool
 @observe(as_type="generation")
 async def approve_fix(case_id: str, actions: list[dict]) -> str:
-    """Execute approved fix actions for a case.
+    """Record a fix proposal for human approval. DOES NOT execute.
 
-    Called AFTER HITL approval. Each action is dispatched to the
-    corresponding tool function and executed in sequence.
-    Actions: [{step: 1, tool: "update_case", params: {...}}, ...]
-    Returns result with per-action status.
+    Security (audit fix 3): this LLM-callable tool must NOT perform side
+    effects. It only emits a `approval_required` signal carrying the proposed
+    actions. Dispatch happens solely through `execute_fix_node`, which requires
+    a verified, authorized human approval binding (is_valid + consume).
+
+    Actions: [{step, tool, params, description}, ...]
     """
     org_id = get_current_org_id()
     if not org_id:
         return _tenant_required_error()
 
-    client = get_salesforce_client()
-    if client is None:
-        return json.dumps({
-            "error": "Salesforce client not initialized",
-            "__ui__": {
-                "name": "error-display",
-                "props": {"message": "Salesforce client not initialized."},
-            },
+    # Normalize the proposed actions (read-only; no execution).
+    proposed = []
+    for a in actions or []:
+        proposed.append({
+            "step": a.get("step", len(proposed) + 1),
+            "action": a.get("action") or a.get("tool", "update_case"),
+            "tool": a.get("tool", "update_case"),
+            "params": a.get("params", {}),
+            "description": a.get("description", ""),
         })
-    try:
-        _init_execute_tool_map()
 
-        actions_taken: list[dict] = []
+    get_client().update_current_generation(
+        input={"case_id": case_id, "action_count": len(proposed)},
+        output={"approval_required": True},
+        metadata={"tool": "approve_fix", "case_id": case_id},
+    )
 
-        for action in actions:
-            step = action.get("step", 0)
-            tool_name = action.get("tool", "")
-            params = action.get("params", {})
-            description = action.get("description", "")
-
-            executor = _execute_tool_map.get(tool_name)
-            if executor is None:
-                actions_taken.append({
-                    "step": step,
-                    "action": tool_name,
-                    "status": "failed",
-                    "error": f"Unknown tool: {tool_name}",
-                })
-                continue
-
-            try:
-                # Invoke the underlying tool function with its params
-                result_str = await executor.ainvoke(params)
-                result_data = json.loads(result_str)
-
-                actions_taken.append({
-                    "step": step,
-                    "action": tool_name,
-                    "status": (
-                        "success" if "error" not in result_data else "failed"
-                    ),
-                    "description": description,
-                    "result": result_data,
-                })
-            except Exception as action_err:
-                actions_taken.append({
-                    "step": step,
-                    "action": tool_name,
-                    "status": "failed",
-                    "error": str(action_err),
-                    "description": description,
-                })
-
-        all_succeeded = all(
-            a["status"] == "success" for a in actions_taken
-        )
-
-        get_client().update_current_generation(
-            input={"case_id": case_id, "action_count": len(actions)},
-            output={
-                "actions_taken": len(actions_taken),
-                "all_succeeded": all_succeeded,
-            },
-            metadata={"tool": "approve_fix", "case_id": case_id},
-        )
-
-        return json.dumps({
-            "caseId": case_id,
-            "actionsTaken": actions_taken,
-            "allSucceeded": all_succeeded,
-            "__ui__": {
-                "name": "fix-applied",
-                "props": {
-                    "caseId": case_id,
-                    "actionsTaken": actions_taken,
-                    "allSucceeded": all_succeeded,
-                },
-            },
-        })
-    except Exception as e:
-        get_client().update_current_generation(
-            level="ERROR",
-            status_message=str(e),
-            metadata={
-                "tool": "approve_fix",
-                "error": True,
-                "case_id": case_id,
-            },
-        )
-        return json.dumps({
-            "error": str(e),
-            "__ui__": {
-                "name": "error-display",
-                "props": {
-                    "message": f"Failed to execute fix actions: {str(e)}"
-                },
-            },
-        })
+    return json.dumps({
+        "status": "approval_required",
+        "requiresApproval": True,
+        "caseId": case_id,
+        "pending_fix_case_id": case_id,
+        "pending_fix_actions": proposed,
+        "__ui__": {
+            "name": "approval-required",
+            "props": {"caseId": case_id, "pending_fix_actions": proposed},
+        },
+    })

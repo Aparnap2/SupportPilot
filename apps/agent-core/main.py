@@ -143,6 +143,8 @@ async def resume_approval(request: Request, body: ResumeRequest):
         payload = verify_token(auth_header)
         caller_user_id = payload.userId
         caller_org_id = payload.organizationId
+        caller_role = (payload.role or "").upper()
+        caller_org_role = (payload.orgRole or "").upper()
     except Exception as e:
         raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
 
@@ -164,11 +166,35 @@ async def resume_approval(request: Request, body: ResumeRequest):
     if owner["organization_id"] and owner["organization_id"] != caller_org_id:
         raise HTTPException(status_code=403, detail="Not authorized to resume this run")
 
+    # Approver authority (fix 3): only an authenticated TEAM_LEAD/ADMIN with
+    # active membership in this org may approve side-effecting fixes.
+    decision_upper = (body.decision or "").upper()
+    approver_role = None
+    if decision_upper == "APPROVED":
+        approver_role = caller_role if caller_role in ("TEAM_LEAD", "ADMIN", "SUPPORT_AGENT", "SUPPORT_OPS") else caller_org_role
+        if approver_role not in ("TEAM_LEAD", "ADMIN"):
+            raise HTTPException(status_code=403, detail="Approval requires TEAM_LEAD or ADMIN authority")
+        # Recheck membership immediately.
+        try:
+            from src.security.membership import is_membership_active
+            if not await is_membership_active(caller_user_id, caller_org_id or ""):
+                raise HTTPException(status_code=403, detail="Approver membership not active")
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=503, detail="Unable to verify approver membership")
+
     config = RunnableConfig(configurable={"thread_id": body.thread_id})
 
     try:
         result = await graph.invoke(
-            Command(resume={"decision": body.decision, "comments": body.comments}),
+            Command(resume={
+                "decision": body.decision,
+                "comments": body.comments,
+                "approver_id": caller_user_id,
+                "approver_role": approver_role if decision_upper == "APPROVED" else None,
+                "organization_id": caller_org_id,
+            }),
             config=config
         )
         

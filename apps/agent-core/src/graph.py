@@ -334,31 +334,42 @@ def approval_gate_node(state: AgentState) -> dict:
 
     logger.info(f"HITL decision received: {decision}")
 
+    # Normalize decision (string or dict) and capture the verified approver.
+    if isinstance(decision, dict):
+        approved = str(decision.get("decision", "")).upper() == "APPROVED"
+        approver_id = decision.get("approver_id") or state.get("user_id") or ""
+        decision_label = decision.get("decision", "")
+    else:
+        approved = str(decision).upper() == "APPROVED"
+        approver_id = state.get("user_id") or ""
+        decision_label = decision
+
     result: dict = {
         "requires_approval": False,
         "approval_context": None,
         "messages": [
             SystemMessage(
-                content=f"Human decision received: {decision}. "
-                f"{'The action has been approved. Proceed with the action.' if decision == 'APPROVED' else 'The action was rejected. Inform the user and suggest alternatives.'}"
+                content=f"Human decision received: {decision_label}. "
+                f"{'The action has been approved. Proceed with the action.' if approved else 'The action was rejected. Inform the user and suggest alternatives.'}"
             )
         ],
     }
 
-    # Build approval bindings bound to the EXACT validated action + args.
-    if decision == "APPROVED":
-        result["approval_bindings"] = _build_approval_bindings(state)
+    # Build approval bindings bound to the EXACT validated action + args,
+    # tied to the verified human approver (not the LLM/agent).
+    if approved:
+        result["approval_bindings"] = _build_approval_bindings(state, approver_id)
 
     return result
 
 
-def _build_approval_bindings(state: "AgentState") -> list[dict]:
-    """Create ApprovalBinding dicts for each pending fix action."""
+def _build_approval_bindings(state: "AgentState", approver_id: str) -> list[dict]:
+    """Create ApprovalBinding dicts for each pending fix action, tied to the verified approver."""
     from src.support.approval import create_binding
 
     actions = state.get("pending_fix_actions") or []
     case_id = state.get("pending_fix_case_id") or "unknown"
-    actor_id = state.get("user_id") or ""
+    actor_id = approver_id
     org_id = state.get("organization_id") or ""
     bindings = []
     for a in actions:
@@ -400,14 +411,23 @@ def check_approval_node(state: AgentState) -> dict:
                 if parsed.get("requiresApproval"):
                     ui_props = parsed.get("__ui__", {}).get("props", {})
                     escalation = ui_props.get("escalation", {})
-                    return {
+                    # Fix 3: a `approve_fix` proposal populates pending fix
+                    # actions (validated); dispatch happens only after a
+                    # verified human approval in approval_gate -> execute_fix.
+                    pending = parsed.get("pending_fix_actions") or ui_props.get("pending_fix_actions")
+                    case_id = parsed.get("pending_fix_case_id") or escalation.get("caseId", "unknown")
+                    out: dict = {
                         "requires_approval": True,
                         "approval_context": {
-                            "case_id": escalation.get("caseId", "unknown"),
+                            "case_id": case_id,
                             "reason": escalation.get("reason", ""),
-                            "action_type": "escalation",
+                            "action_type": "fix" if pending else "escalation",
                         },
                     }
+                    if pending:
+                        out["pending_fix_actions"] = pending
+                        out["pending_fix_case_id"] = case_id
+                    return out
             except (json.JSONDecodeError, AttributeError):
                 pass
     return {}
@@ -728,8 +748,11 @@ async def execute_fix_node(state: AgentState) -> dict:
             continue
 
         binding = ApprovalBinding(**matching)
+        # The approval was granted to a verified approver; the dispatch itself
+        # is authorized because membership/approver authority was checked at
+        # approval time (/resume). Verify the binding matches THIS action+args.
         if not is_valid(
-            binding, actor_id, org_id, action_type, resource_id, params,
+            binding, binding.actor_id, org_id, action_type, resource_id, params,
             amount=params.get("amount"),
         ):
             logger.warning(f"Approval binding invalid for {action_type} on {resource_id}; blocking")
