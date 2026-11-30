@@ -53,6 +53,7 @@ class AgentState(TypedDict):
     # Proactive fix fields
     pending_fix_actions: Optional[list[dict]]      # List of fix actions awaiting approval
     pending_fix_case_id: Optional[str]              # Case ID for pending fix actions
+    approval_bindings: Optional[list[dict]]          # Bound approvals created at approval time
 
 
 def get_llm(role: Optional[str] = None):
@@ -333,7 +334,7 @@ def approval_gate_node(state: AgentState) -> dict:
 
     logger.info(f"HITL decision received: {decision}")
 
-    return {
+    result: dict = {
         "requires_approval": False,
         "approval_context": None,
         "messages": [
@@ -343,6 +344,37 @@ def approval_gate_node(state: AgentState) -> dict:
             )
         ],
     }
+
+    # Build approval bindings bound to the EXACT validated action + args.
+    if decision == "APPROVED":
+        result["approval_bindings"] = _build_approval_bindings(state)
+
+    return result
+
+
+def _build_approval_bindings(state: "AgentState") -> list[dict]:
+    """Create ApprovalBinding dicts for each pending fix action."""
+    from src.support.approval import create_binding
+
+    actions = state.get("pending_fix_actions") or []
+    case_id = state.get("pending_fix_case_id") or "unknown"
+    actor_id = state.get("user_id") or ""
+    org_id = state.get("organization_id") or ""
+    bindings = []
+    for a in actions:
+        action_type = a.get("action", "update_case")
+        params = a.get("params", {}) or {}
+        resource_id = str(params.get("case_id") or case_id)
+        binding = create_binding(
+            actor_id=actor_id,
+            organization_id=org_id,
+            action=action_type,
+            resource_id=resource_id,
+            params=params,
+            amount=params.get("amount"),
+        )
+        bindings.append(binding.__dict__)
+    return bindings
 
 
 def load_context_node(state: AgentState):
@@ -429,11 +461,16 @@ class RoleAwareToolNode(ToolNode):
         blocked_calls = [tc for tc in all_tool_calls if tc["name"] not in allowed_names]
 
         from src.security.policy import Actor, pre_check
+        from src.security.membership import is_membership_active_sync
+        _membership_active = is_membership_active_sync(
+            str(state.get("user_id") or ""),
+            str(state.get("organization_id") or ""),
+        )
         actor = Actor(
             user_id=str(state.get("user_id") or ""),
             role=str(user_role) if user_role else "unknown",
             organization_id=state.get("organization_id"),
-            membership_active=True,
+            membership_active=_membership_active,
         )
         policy_blocked = [
             tc for tc in all_tool_calls
@@ -521,11 +558,16 @@ class RoleAwareToolNode(ToolNode):
         # Policy enforcement point: identity/tenant/role gate runs independently
         # of the LLM. Blocks calls when identity or tenant context is missing.
         from src.security.policy import Actor, pre_check
+        from src.security.membership import is_membership_active
+        _membership_active = await is_membership_active(
+            str(state.get("user_id") or ""),
+            str(state.get("organization_id") or ""),
+        )
         actor = Actor(
             user_id=str(state.get("user_id") or ""),
             role=str(user_role) if user_role else "unknown",
             organization_id=state.get("organization_id"),
-            membership_active=True,
+            membership_active=_membership_active,
         )
         policy_blocked = [
             tc for tc in all_tool_calls
@@ -659,9 +701,51 @@ async def execute_fix_node(state: AgentState) -> dict:
     }
 
     result_messages = []
+    # Approval binding: verify + consume immediately before dispatch.
+    from src.support.approval import ApprovalBinding, is_valid
+
+    bindings = state.get("approval_bindings") or []
+    actor_id = state.get("user_id") or ""
+    org_id = state.get("organization_id") or ""
+
     for i, action in enumerate(actions):
         action_type = action.get("action", "update_case")
-        params = action.get("params", {})
+        params = action.get("params", {}) or {}
+        resource_id = str(params.get("case_id") or case_id)
+
+        # Locate a matching, not-yet-consumed binding.
+        matching = None
+        for b in bindings:
+            if b.get("action") == action_type and b.get("resource_id") == resource_id:
+                matching = b
+                break
+
+        if matching is None:
+            logger.warning(f"No approval binding for action {action_type} on {resource_id}; blocking")
+            result_messages.append(ToolMessage(
+                content=json.dumps({"status": "blocked", "action": action_type, "error": "approval_binding_missing"}),
+                name="execute_fix", tool_call_id=f"fix_action_{i}", status="error"))
+            continue
+
+        binding = ApprovalBinding(**matching)
+        if not is_valid(
+            binding, actor_id, org_id, action_type, resource_id, params,
+            amount=params.get("amount"),
+        ):
+            logger.warning(f"Approval binding invalid for {action_type} on {resource_id}; blocking")
+            result_messages.append(ToolMessage(
+                content=json.dumps({"status": "blocked", "action": action_type, "error": "approval_binding_invalid"}),
+                name="execute_fix", tool_call_id=f"fix_action_{i}", status="error"))
+            continue
+
+        # Atomically consume (single-use). APPROVED -> EXECUTING -> ...
+        if not binding.consume():
+            result_messages.append(ToolMessage(
+                content=json.dumps({"status": "blocked", "action": action_type, "error": "approval_already_consumed"}),
+                name="execute_fix", tool_call_id=f"fix_action_{i}", status="error"))
+            continue
+        matching["consumed"] = True
+        exec_status = "EXECUTING"
 
         tool_fn = tool_map.get(action_type)
         if not tool_fn:
@@ -682,10 +766,12 @@ async def execute_fix_node(state: AgentState) -> dict:
         try:
             logger.info(f"Executing fix action: {action_type} params={params}")
             result = await tool_fn.ainvoke(params)
+            exec_status = "SUCCEEDED"
             result_messages.append(
                 ToolMessage(
                     content=json.dumps({
                         "status": "success",
+                        "exec_status": exec_status,
                         "action": action_type,
                         "result": result,
                     }),
@@ -694,11 +780,15 @@ async def execute_fix_node(state: AgentState) -> dict:
                 )
             )
         except Exception as e:
+            # A failed/timed-out tool does NOT prove the side effect didn't
+            # happen. Mark UNKNOWN; reconciliation is required before retry.
+            exec_status = "UNKNOWN"
             logger.error(f"Fix action {action_type} failed: {e}")
             result_messages.append(
                 ToolMessage(
                     content=json.dumps({
                         "status": "error",
+                        "exec_status": exec_status,
                         "action": action_type,
                         "error": str(e),
                     }),

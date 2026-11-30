@@ -541,15 +541,29 @@ async def create_case(
             if cached is not None:
                 return cached
             if not default_store.claim(cache_key):
-                # Another worker won the claim; wait for its result.
+                # Another worker holds the claim. Wait briefly for its result,
+                # but NEVER re-execute — a timeout does not mean the side
+                # effect failed. Return PENDING/UNKNOWN; reconciliation is
+                # required before any retry.
                 import time
                 for _ in range(50):
                     cached = default_store.get(cache_key)
                     if cached is not None:
                         return cached
                     time.sleep(0.01)
-                # Fallback: execute anyway (should not happen in practice).
-                pass
+                return json.dumps({
+                    "status": "pending",
+                    "idempotency_key": idem_key,
+                    "message": (
+                        "A concurrent execution with this idempotency key is "
+                        "in progress. Do not retry blindly; reconcile before "
+                        "retrying."
+                    ),
+                    "__ui__": {
+                        "name": "error-display",
+                        "props": {"message": "Action already in progress."},
+                    },
+                })
 
         case = await client.create_case(subject, description, priority, account_id)
         # Tenant isolation: stamp the new record with the caller's org.
