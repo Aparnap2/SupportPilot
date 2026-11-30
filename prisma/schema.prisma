@@ -1,42 +1,70 @@
 generator client {
   provider        = "prisma-client-js"
   output          = "../node_modules/.prisma/client"
-  previewFeatures = ["driverAdapters", "postgresqlExtensions"]
+  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {
-  provider   = "postgresql"
-  url        = env("DATABASE_URL")
-  extensions = [uuid_ossp(map: "uuid-ossp", schema: "public")]
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 /// User model managed by NextAuth
 /// Supports both CUSTOMER and MERCHANT roles
-/// Extended for B2B procurement
 model User {
   id                 String   @id @default(cuid())
   email              String   @unique
   passwordHash       String
   role               Role     @default(SHOPPER)
   name               String?
-  // B2B fields
-  employeeRole       EmployeeRole? @default(EMPLOYEE)
-  department         String?
-  departmentId       String?
-  dept               Department? @relation(fields: [departmentId], references: [id])
-  purchaseRequests   PurchaseRequest[]
-  approvedOrders     Order[] @relation("OrderApprovals")
+  defaultOrgId       String?  @map("default_org_id")
+  memberships        Membership[]
   createdAt          DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @updatedAt @map("updated_at")
 
   @@map("users")
 }
 
+/// Organization (tenant) — multi-tenancy root.
+model Organization {
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  memberships Membership[]
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  @@map("organizations")
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  SUPPORT_MANAGER
+  SUPPORT_AGENT
+  VIEWER
+}
+
+/// User <-> Organization membership with org-level role.
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String       @map("user_id")
+  organizationId String       @map("organization_id")
+  role           OrgRole      @default(SUPPORT_AGENT)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@unique([userId, organizationId])
+  @@map("memberships")
+}
+
 /// Shopping Cart (per-user, single active cart)
 /// Uses JSONB for items to avoid N+1 queries on cart retrieval
 model Cart {
-  id          String     @id @default(cuid())
-  customerId  String     @unique @map("customer_id")
+  id             String     @id @default(cuid())
+  organizationId  String?    @map("organization_id")
+  customerId      String     @unique @map("customer_id")
   coupon_code String?
   version     Int        @default(1)
   createdAt   DateTime   @default(now()) @map("created_at")
@@ -75,8 +103,9 @@ model ProductEmbedding {
 
 /// Document chunks for RAG (kept for existing functionality)
 model Document {
-  id        String          @id @default(uuid())
-  title     String
+  id             String          @id @default(uuid())
+  organizationId  String?         @map("organization_id")
+  title          String
   content   String
   docType   String          @map("doc_type")
   category  String?
@@ -91,8 +120,9 @@ model Document {
 
 /// Document chunks for granular retrieval
 model DocumentChunk {
-  id         String                @id @default(uuid())
-  documentId String                @map("document_id")
+  id             String                @id @default(uuid())
+  organizationId  String?               @map("organization_id")
+  documentId     String                @map("document_id")
   content    String
   chunkIndex Int                   @map("chunk_index")
   embedding  Unsupported("vector") @map("embedding")
@@ -122,6 +152,7 @@ model WebhookEvent {
 /// Customer profile - separate from User for billing/shipping info
 model Customer {
   id             Int             @id @default(autoincrement())
+  organizationId  String?         @map("organization_id")
   name           String?
   email          String          @unique
   phone          String?
@@ -138,6 +169,7 @@ model Customer {
 /// Support ticket for customer service
 model SupportTicket {
   id             Int      @id @default(autoincrement())
+  organizationId  String?  @map("organization_id")
   customerId     Int
   issue          String
   status         String
@@ -231,6 +263,7 @@ model OrderRefund {
 
 model Order {
   id              Int          @id @default(autoincrement())
+  organizationId  String?      @map("organization_id")
   customerId      Int
   productId       Int
   orderDate       DateTime     @default(now())
@@ -240,11 +273,6 @@ model Order {
   paymentStatus   String?
   shippingAddress String?
   trackingNumber  String?
-  // B2B fields
-  prId            String?      @unique
-  pr              PurchaseRequest? @relation(fields: [prId], references: [id])
-  approvedById    String?
-  approvedBy      User?        @relation("OrderApprovals", fields: [approvedById], references: [id])
   Customer        Customer     @relation(fields: [customerId], references: [id])
   Product         Product      @relation(fields: [productId], references: [id])
   orderRefund     OrderRefund?
@@ -253,6 +281,7 @@ model Order {
 
 model Product {
   id                 Int                      @id @default(autoincrement())
+  organizationId      String?                  @map("organization_id")
   name               String
   description        String?
   price              Float
@@ -264,12 +293,12 @@ model Product {
   rating             Float?
   version            Int                     @default(1)
   search_vector      Unsupported("tsvector")?
-  embedding          Unsupported("vector")?
+  embedding          Unsupported("vector(384)")?
   Order              Order[]
   cartItems          CartItem[]
   product_embeddings ProductEmbedding[]
 
-  @@index([search_vector], map: "product_search_idx", type: Gin)
+  @@index([search_vector], type: Gin, map: "product_search_idx")
 }
 
 model user_embeddings {
@@ -286,173 +315,10 @@ model user_embeddings {
   @@unique([user_id, query_text, context_type, context_id])
 }
 
-/// Department for B2B procurement
-model Department {
-  id             String   @id @default(cuid())
-  name           String   @unique   // "Engineering"
-  code           String   @unique   // "ENG"
-  monthlyBudget  Int      @default(0)  // paise / cents
-  spentThisMonth Int      @default(0)
-  approverEmail  String   // Single approver per PRD
-
-  employees      User[]
-  purchaseRequests PurchaseRequest[]
-
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-}
-
-/// Purchase Request
-model PurchaseRequest {
-  id            String   @id @default(cuid())
-  prNumber      String   @unique  // "PR-2026-0001"
-  status        PRStatus @default(DRAFT)
-  totalAmount   Int      @default(0)  // paise / cents
-  justification String
-  urgency       PRUrgency @default(NORMAL)
-  notes         String?  // approver notes
-
-  requestorId   String
-  requestor     User       @relation(fields: [requestorId], references: [id])
-  departmentId  String
-  department    Department @relation(fields: [departmentId], references: [id])
-
-  lineItems     PRLineItem[]
-  approvals     PRApproval[]
-  auditEntries  PRAuditEntry[]
-  order         Order?       // set after PO raised
-
-  submittedAt   DateTime?
-  approvedAt    DateTime?
-  rejectedAt    DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-}
-
-/// PR Line Item
-model PRLineItem {
-  id             String  @id @default(cuid())
-  quantity       Int
-  unitPrice      Int     // paise / cents at time of request
-  totalPrice     Int     // line total before tax
-  
-  // Tax/GST fields (PRD Part 5 - Feature 2)
-  taxRate        Int      @default(18)  // GST rate in percent
-  taxAmount     Int      @default(0)  // calculated: line_total * tax_rate / 100
-  totalWithTax  Int      @default(0)  // calculated: line_total + tax_amount
-
-  prId           String
-  pr             PurchaseRequest @relation(fields: [prId], references: [id], onDelete: Cascade)
-  catalogItemId  String
-  catalogItem    CatalogItem @relation(fields: [catalogItemId], references: [id])
-
-  @@unique([prId, catalogItemId])
-}
-
-/// Catalog Item (replaces Product for B2B context)
-model CatalogItem {
-  id              String   @id @default(cuid())
-  name            String
-  description     String
-  sku             String   @unique
-  unitPrice       Int      // paise / cents
-  category        CatalogCategory
-  vendor          String
-  vendorCode      String
-  leadDays        Int      @default(3)
-  inStock         Boolean  @default(true)
-  minOrderQty     Int      @default(1)
-  imageUrl        String?
-  vendorApproved  Boolean  @default(true)  // B2B: approved vendor list
-  msaExpiryDate   DateTime?               // B2B: MSA validity check
-  vendorRating    Int?                    // B2B: vendor performance (1-5)
-  searchVector  String?   // Full-text search: name + description + sku + vendor
-
-  lineItems     PRLineItem[]
-
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  @@index([category])
-  @@index([searchVector])
-}
-
-/// PR Approval
-model PRApproval {
-  id             String         @id @default(cuid())
-  status         ApprovalStatus @default(PENDING)
-  approverEmail  String
-  approverName   String?
-  comments       String?
-  decidedAt      DateTime?
-
-  prId           String
-  pr             PurchaseRequest @relation(fields: [prId], references: [id])
-
-  createdAt      DateTime @default(now())
-}
-
-/// PR Audit Entry (immutable append-only audit trail)
-model PRAuditEntry {
-  id        String   @id @default(cuid())
-  action    String   // "PR_CREATED" | "SUBMITTED" | "APPROVED" | ...
-  actor     String   // email or "SYSTEM"
-  details   Json     @default("{}")
-  prId      String
-  pr        PurchaseRequest @relation(fields: [prId], references: [id])
-  createdAt DateTime @default(now())
-}
-
 /// User roles for RBAC
 enum Role {
   SHOPPER
   MERCHANT
   SUPPORT
   ADMIN
-}
-
-/// Employee roles for B2B procurement
-enum EmployeeRole {
-  EMPLOYEE   // can create PRs
-  MANAGER    // can approve/reject PRs
-  FINANCE    // read-only; sees all PRs + budget
-  ADMIN      // full access (replaces old ADMIN)
-}
-
-/// Purchase Request status
-enum PRStatus {
-  DRAFT
-  PENDING_APPROVAL
-  APPROVED
-  REJECTED
-  ORDERED       // PO raised, vendor notified
-  RECEIVED      // goods/services confirmed
-  DISPUTED
-  CANCELLED
-}
-
-/// Purchase Request urgency
-enum PRUrgency {
-  LOW
-  NORMAL
-  HIGH
-  CRITICAL     // bypasses standard 48h SLA
-}
-
-/// Approval status
-enum ApprovalStatus {
-  PENDING
-  APPROVED
-  REJECTED
-  DELEGATED
-}
-
-/// Catalog item category
-enum CatalogCategory {
-  HARDWARE
-  SOFTWARE
-  SERVICES
-  OFFICE_SUPPLIES
-  INFRASTRUCTURE
-  OTHER
 }

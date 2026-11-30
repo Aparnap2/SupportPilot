@@ -23,9 +23,9 @@ export const createMCPRegistry = (db: PrismaClient) => {
         },
       },
       {
-        name: 'get_purchase_requests',
-        description: 'Get purchase requests for a user',
-        endpoint: '/mcp/tool/get_purchase_requests',
+        name: 'list_orders',
+        description: 'List orders for a user',
+        endpoint: '/mcp/tool/list_orders',
         method: 'POST',
         parameters: {
           userId: 'string (required)',
@@ -44,9 +44,9 @@ export const createMCPRegistry = (db: PrismaClient) => {
         },
       },
       {
-        name: 'search_catalog',
-        description: 'Search catalog by query',
-        endpoint: '/mcp/tool/search_catalog',
+        name: 'search_products',
+        description: 'Search products by query',
+        endpoint: '/mcp/tool/search_products',
         method: 'POST',
         parameters: {
           query: 'string (required)',
@@ -81,9 +81,9 @@ export const createMCPRegistry = (db: PrismaClient) => {
         },
       },
       {
-        name: 'add_to_pr',
-        description: 'Add a product to purchase request',
-        endpoint: '/mcp/tool/add_to_pr',
+        name: 'add_to_cart',
+        description: 'Add a product to the cart',
+        endpoint: '/mcp/tool/add_to_cart',
         method: 'POST',
         parameters: {
           userId: 'string (required)',
@@ -130,9 +130,9 @@ export const createMCPRegistry = (db: PrismaClient) => {
     return c.json({ tools });
   });
 
-  // Get order tool (renamed from get_order to get_purchase_requests)
+  // Get a single order
   mcp.post(
-    '/tool/get_purchase_request',
+    '/tool/get_order',
     zValidator(
       'json',
       z.object({
@@ -161,9 +161,9 @@ export const createMCPRegistry = (db: PrismaClient) => {
     }
   );
 
-  // List purchase requests tool (renamed from list_orders)
+  // List orders for a user
   mcp.post(
-    '/tool/get_purchase_requests',
+    '/tool/list_orders',
     zValidator(
       'json',
       z.object({
@@ -232,9 +232,9 @@ export const createMCPRegistry = (db: PrismaClient) => {
     }
   );
 
-  // Search catalog tool (renamed from search_products)
+  // Search products
   mcp.post(
-    '/tool/search_catalog',
+    '/tool/search_products',
     zValidator(
       'json',
       z.object({
@@ -381,9 +381,9 @@ export const createMCPRegistry = (db: PrismaClient) => {
     }
   );
 
-  // Add to PR tool (renamed from add_to_cart)
+  // Add to cart
   mcp.post(
-    '/tool/add_to_pr',
+    '/tool/add_to_cart',
     zValidator(
       'json',
       z.object({

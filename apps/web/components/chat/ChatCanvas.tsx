@@ -58,11 +58,6 @@ export function ChatCanvas({ messages, isLoading }: ChatCanvasProps) {
   const anchorRef = useRef<HTMLDivElement>(null);
   const isNearBottom = useRef(true);
 
-  // Show empty state if no messages
-  if (messages.length === 0) {
-    return <EmptyState onSend={() => {}} />;
-  }
-
   // Virtualizer for efficient rendering of large message lists
   const virtualizer = useVirtualizer({
     count: messages.length,
@@ -102,6 +97,10 @@ export function ChatCanvas({ messages, isLoading }: ChatCanvasProps) {
       anchorRef.current.scrollIntoView({ block: 'end', behavior: 'instant' });
     }
   }, [messages.length]);
+
+  if (messages.length === 0) {
+    return <EmptyState onSend={() => {}} />;
+  }
 
   return (
     <div

@@ -1,9 +1,9 @@
 'use client';
 
-import { createClient } from '@/lib/supabase/create-client';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { UserPlus, Mail, Lock, Loader2, User } from 'lucide-react';
+import { toast } from 'sonner';
 
 export default function SignupPage() {
   const [email, setEmail] = useState('');
@@ -21,21 +21,22 @@ export default function SignupPage() {
     setSuccess(null);
 
     try {
-      const { error } = await createClient().auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            full_name: fullName,
-          },
-        },
+      const response = await fetch('/api/auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, name: fullName }),
       });
 
-      if (error) {
-        setError(error.message);
-      } else {
-        setSuccess('Check your email for a confirmation link!');
+      const data = await response.json();
+
+      if (!response.ok) {
+        setError(data.error || 'Signup failed');
+        toast.error(data.error || 'Signup failed');
+        return;
       }
+
+      setSuccess('Account created. You can now sign in.');
+      setTimeout(() => router.push('/auth/login'), 1200);
     } catch (err) {
       setError('An unexpected error occurred');
       console.error('Signup error:', err);
@@ -47,7 +48,6 @@ export default function SignupPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 px-4">
       <div className="w-full max-w-md">
-        {/* Logo/Brand */}
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center w-16 h-16 bg-gradient-to-br from-green-500 to-emerald-600 rounded-2xl mb-4">
             <UserPlus className="w-8 h-8 text-white" />
@@ -60,26 +60,22 @@ export default function SignupPage() {
           </p>
         </div>
 
-        {/* Signup Form */}
         <form
           onSubmit={handleSignup}
           className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl p-8 border border-gray-100 dark:border-gray-700"
         >
-          {/* Success Message */}
           {success && (
             <div className="mb-6 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
               <p className="text-sm text-green-600 dark:text-green-400">{success}</p>
             </div>
           )}
 
-          {/* Error Message */}
           {error && (
             <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
               <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
             </div>
           )}
 
-          {/* Full Name Field */}
           <div className="mb-5">
             <label
               htmlFor="fullName"
@@ -104,7 +100,6 @@ export default function SignupPage() {
             </div>
           </div>
 
-          {/* Email Field */}
           <div className="mb-5">
             <label
               htmlFor="email"
@@ -129,7 +124,6 @@ export default function SignupPage() {
             </div>
           </div>
 
-          {/* Password Field */}
           <div className="mb-6">
             <label
               htmlFor="password"
@@ -158,7 +152,6 @@ export default function SignupPage() {
             </p>
           </div>
 
-          {/* Submit Button */}
           <button
             type="submit"
             disabled={loading || !!success}
@@ -174,7 +167,6 @@ export default function SignupPage() {
             )}
           </button>
 
-          {/* Sign In Link */}
           {success && (
             <p className="mt-6 text-center text-sm text-gray-600 dark:text-gray-400">
               Already have an account?{' '}

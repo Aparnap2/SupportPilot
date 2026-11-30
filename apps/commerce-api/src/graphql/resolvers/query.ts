@@ -140,9 +140,16 @@ export const queryResolvers = (db: PrismaClient) => ({
     try {
       const refund = await db.refund.findUnique({
         where: { id: args.refundId },
+        include: { order: true },
       });
 
       if (!refund) {
+        return { success: false, refund: null, error: 'Refund not found' };
+      }
+
+      // Ownership check: refund must belong to the requesting user.
+      const ownerId = refund.order?.customerId
+      if (ownerId !== undefined && ownerId !== null && ownerId !== parseInt(userId)) {
         return { success: false, refund: null, error: 'Refund not found' };
       }
 
@@ -194,8 +201,14 @@ export const queryResolvers = (db: PrismaClient) => ({
     }
 
     try {
+      const requestedId = args.cartId || userId
+      // Ownership: a user may only read their own cart.
+      if (requestedId !== userId) {
+        return { success: false, data: null, error: 'Cart not found' };
+      }
+
       const cart = await db.cart.findUnique({
-        where: { id: args.cartId || userId },
+        where: { id: requestedId },
         include: { items: { include: { product: true } } },
       });
 

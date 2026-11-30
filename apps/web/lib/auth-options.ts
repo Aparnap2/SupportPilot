@@ -1,74 +1,104 @@
-import { NextAuthOptions } from "next-auth";
-import CredentialsProvider from "next-auth/providers/credentials";
-import { PrismaClient } from "@prisma/client";
-import bcrypt from "bcryptjs";
+/**
+ * Auth.js (NextAuth) configuration — Credentials provider (email/password).
+ *
+ * Strategy: JWT sessions (required by Credentials provider).
+ * Passwords: bcrypt (cost 12). Argon2id preferred; swap in when available.
+ *
+ * Security notes:
+ *  - Generic error messages (no user enumeration).
+ *  - Login rate-limited per IP (in-memory; use Redis for multi-instance).
+ *  - AUTH_SECRET / NEXTAUTH_SECRET from env (never hardcoded).
+ *  - Session claims kept minimal (id, email, role).
+ */
 
-const prisma = new PrismaClient();
+import type { NextAuthOptions } from 'next-auth';
+import CredentialsProvider from 'next-auth/providers/credentials';
+import { z } from 'zod';
+import bcrypt from 'bcryptjs';
+import { findUserForLogin, findPrimaryMembership } from '@/lib/auth/user-store';
+import { checkLoginRateLimit } from '@/lib/auth/rate-limit';
+
+const credentialsSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8).max(128),
+});
 
 export const authOptions: NextAuthOptions = {
-    providers: [
-        CredentialsProvider({
-            name: "Credentials",
-            credentials: {
-                email: { label: "Email", type: "text", placeholder: "user@techtrend.com" },
-                password: { label: "Password", type: "password" },
-            },
-            async authorize(credentials) {
-                if (!credentials?.email || !credentials?.password) {
-                    return null;
-                }
+  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
+  session: {
+    strategy: 'jwt',
+    maxAge: 7 * 24 * 60 * 60, // 7 days
+  },
+  pages: {
+    signIn: '/auth/login',
+  },
+  providers: [
+    CredentialsProvider({
+      name: 'Credentials',
+      credentials: {
+        email: { label: 'Email', type: 'email' },
+        password: { label: 'Password', type: 'password' },
+      },
+      async authorize(credentials, req) {
+        // Rate limit by IP
+        const ip =
+          (req?.headers?.['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() ||
+          (req?.headers?.['x-real-ip'] as string | undefined) ||
+          'unknown';
 
-                const user = await prisma.user.findUnique({
-                    where: { email: credentials.email },
-                });
+        if (!checkLoginRateLimit(ip)) {
+          return null;
+        }
 
-                if (!user) {
-                    return null;
-                }
+        const parsed = credentialsSchema.safeParse(credentials);
+        if (!parsed.success) {
+          return null;
+        }
 
-                const isPasswordValid = await bcrypt.compare(
-                    credentials.password,
-                    user.passwordHash
-                );
+        const { email, password } = parsed.data;
 
-                if (!isPasswordValid) {
-                    return null;
-                }
+        // `users` is under RLS; login runs before tenant context exists, so it
+        // goes through the SECURITY DEFINER lookup in user-store.ts.
+        const user = await findUserForLogin(email);
+        if (!user || !user.passwordHash) {
+          return null;
+        }
 
-                return {
-                    id: user.id,
-                    email: user.email,
-                    name: user.name,
-                    role: user.employeeRole || user.role,
-                    departmentId: user.departmentId,
-                };
-            },
-        }),
-    ],
-    session: {
-        strategy: "jwt",
+        const valid = await bcrypt.compare(password, user.passwordHash);
+        if (!valid) {
+          return null;
+        }
+
+        const membership = await findPrimaryMembership(user.id);
+        return {
+          id: user.id,
+          email: user.email,
+          name: user.name ?? undefined,
+          role: user.role,
+          organizationId: membership?.organizationId ?? user.defaultOrgId ?? undefined,
+          orgRole: membership?.role ?? undefined,
+        };
+      },
+    }),
+  ],
+  callbacks: {
+    async jwt({ token, user }) {
+      if (user) {
+        token.id = user.id;
+        token.role = (user as { role?: string }).role ?? 'SUPPORT';
+        token.organizationId = (user as { organizationId?: string }).organizationId;
+        token.orgRole = (user as { orgRole?: string }).orgRole;
+      }
+      return token;
     },
-    callbacks: {
-        async jwt({ token, user }: any) {
-            if (user) {
-                token.role = user.role || user.employeeRole;
-                token.departmentId = user.departmentId;
-                token.id = user.id;
-                token.email = user.email;
-            }
-            return token;
-        },
-        async session({ session, token }: any) {
-            if (session?.user) {
-                session.user.role = token.role;
-                session.user.departmentId = token.departmentId;
-                session.user.id = token.id;
-            }
-            return session;
-        },
+    async session({ session, token }) {
+      if (session.user) {
+        session.user.id = token.id as string;
+        (session.user as { role?: string }).role = token.role as string;
+        (session.user as { organizationId?: string }).organizationId = token.organizationId as string | undefined;
+        (session.user as { orgRole?: string }).orgRole = token.orgRole as string | undefined;
+      }
+      return session;
     },
-    pages: {
-        signIn: "/auth/login",
-    },
-    secret: process.env.NEXTAUTH_SECRET,
+  },
 };
