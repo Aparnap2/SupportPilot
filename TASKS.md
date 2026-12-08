@@ -2,7 +2,7 @@
 
 > This file is the source of truth for what's done, what's active, and what's next.
 > The coding agent MUST update this file after completing any task.
-> Last updated: 2026-03-03 - Phase 7 COMPLETE! 🎉
+> Last updated: 2026-11-27 - Runs 2-8 complete (procurement removal, auth, multi-tenancy, agent hardening, CI/CD, cleanup, docs). See git log.
 
 ---
 

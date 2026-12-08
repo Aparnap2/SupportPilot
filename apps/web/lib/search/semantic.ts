@@ -1,6 +1,8 @@
 import { prisma } from '@/lib/db/client'
+import { Prisma } from '@prisma/client'
 import { embedText, buildProductText, arrayToPgVector } from './embed'
 import type { Product } from '@prisma/client'
+import { withTenantContext, type TenantContext } from '@/lib/db/tenant-context'
 
 export interface SemanticSearchOptions {
   limit?: number
@@ -25,37 +27,52 @@ export interface ProductSearchResult {
   _score?: number
 }
 
+/**
+ * Semantic product search.
+ *
+ * `Product` is under RLS, so every read runs inside a tenant-scoped
+ * transaction. `ctx` is required: there is no "search everything" mode on the
+ * request path — that would leak other tenants' catalogues.
+ */
 export async function semanticSearch(
   query: string,
+  ctx: TenantContext,
   options: SemanticSearchOptions = {}
 ): Promise<ProductSearchResult[]> {
   const embedding = await embedText(query)
   if (!embedding) {
     console.warn('[semantic] No embedding generated, falling back to keyword search')
-    return keywordSearch(query, options)
+    return keywordSearch(query, ctx, options)
   }
 
   const limit = options.limit ?? 10
   const offset = options.offset ?? 0
 
-  const filters: string[] = []
-  if (options.minPrice !== undefined) filters.push(`price >= ${options.minPrice}`)
-  if (options.maxPrice !== undefined) filters.push(`price <= ${options.maxPrice}`)
-  if (options.category) filters.push(`category = '${options.category}'`)
-  if (options.brand) filters.push(`brand = '${options.brand}'`)
-  if (options.inStock) filters.push(`stock > 0`)
-
-  const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : ''
   const vectorStr = arrayToPgVector(embedding)
 
+  // Build filter fragments with Prisma.sql (parameterized — no string interpolation).
+  const filterFrags: Prisma.Sql[] = []
+  if (options.minPrice !== undefined) filterFrags.push(Prisma.sql`price >= ${options.minPrice}`)
+  if (options.maxPrice !== undefined) filterFrags.push(Prisma.sql`price <= ${options.maxPrice}`)
+  if (options.category) filterFrags.push(Prisma.sql`category = ${options.category}`)
+  if (options.brand) filterFrags.push(Prisma.sql`brand = ${options.brand}`)
+  if (options.inStock) filterFrags.push(Prisma.sql`stock > 0`)
+
+  const whereSql = filterFrags.length > 0
+    ? Prisma.sql`WHERE ${Prisma.join(filterFrags, ' AND ')}`
+    : Prisma.sql``
+
   try {
-    let sql = `SELECT id, name, description, price, stock, image, category, brand, sku,
-                 1 - (embedding <=> ${vectorStr}::vector) as similarity
-                 FROM "Product"`
-    if (whereClause) sql += ` ${whereClause}`
-    sql += ` ORDER BY embedding <=> ${vectorStr}::vector LIMIT ${limit} OFFSET ${offset}`
-    
-    const results = await prisma.$queryRawUnsafe<Product[]>(sql)
+    const results = await withTenantContext(prisma, ctx, (tx) =>
+      tx.$queryRaw<Product[]>`
+        SELECT id, name, description, price, stock, image, category, brand, sku,
+               1 - (embedding <=> ${vectorStr}::vector) as similarity
+        FROM "Product"
+        ${whereSql}
+        ORDER BY embedding <=> ${vectorStr}::vector
+        LIMIT ${limit} OFFSET ${offset}
+      `,
+    )
 
     return results.map(p => ({
       id: p.id,
@@ -67,22 +84,24 @@ export async function semanticSearch(
       category: p.category,
       brand: p.brand,
       sku: p.sku,
-      _score: Number((p as any).similarity ?? 0),
+      _score: Number((p as { similarity?: unknown }).similarity ?? 0),
     }))
   } catch (error) {
     console.error('[semantic] Search failed:', error)
-    return keywordSearch(query, options)
+    return keywordSearch(query, ctx, options)
   }
 }
 
+/** Keyword (FTS-free) fallback search, tenant-scoped. */
 export async function keywordSearch(
   query: string,
+  ctx: TenantContext,
   options: SemanticSearchOptions = {}
 ): Promise<ProductSearchResult[]> {
   const limit = options.limit ?? 10
   const offset = options.offset ?? 0
 
-  const where: any = {
+  const where: Prisma.ProductWhereInput = {
     OR: [
       { name: { contains: query, mode: 'insensitive' } },
       { description: { contains: query, mode: 'insensitive' } },
@@ -92,20 +111,23 @@ export async function keywordSearch(
   }
 
   if (options.minPrice !== undefined || options.maxPrice !== undefined) {
-    where.price = {}
-    if (options.minPrice !== undefined) where.price.gte = options.minPrice
-    if (options.maxPrice !== undefined) where.price.lte = options.maxPrice
+    where.price = {
+      ...(options.minPrice !== undefined ? { gte: options.minPrice } : {}),
+      ...(options.maxPrice !== undefined ? { lte: options.maxPrice } : {}),
+    }
   }
   if (options.category) where.category = options.category
   if (options.brand) where.brand = options.brand
   if (options.inStock) where.stock = { gt: 0 }
 
-  const products = await prisma.product.findMany({
-    where,
-    take: limit,
-    skip: offset,
-    orderBy: { name: 'asc' },
-  })
+  const products = await withTenantContext(prisma, ctx, (tx) =>
+    tx.product.findMany({
+      where,
+      take: limit,
+      skip: offset,
+      orderBy: { name: 'asc' },
+    }),
+  )
 
   return products.map(p => ({
     id: p.id,
@@ -120,18 +142,23 @@ export async function keywordSearch(
   }))
 }
 
+/** Hybrid: semantic results first, then keyword-only results. Tenant-scoped. */
 export async function hybridSearch(
   query: string,
+  ctx: TenantContext,
   options: SemanticSearchOptions = {}
 ): Promise<ProductSearchResult[]> {
-  const semanticResults = await semanticSearch(query, { ...options, limit: options.limit ?? 20 })
-  
+  const semanticResults = await semanticSearch(query, ctx, {
+    ...options,
+    limit: options.limit ?? 20,
+  })
+
   if (semanticResults.length === 0) {
-    return keywordSearch(query, options)
+    return keywordSearch(query, ctx, options)
   }
 
   const semanticIds = new Set(semanticResults.map(r => r.id))
-  const keywordResults = await keywordSearch(query, { ...options, limit: 50 })
+  const keywordResults = await keywordSearch(query, ctx, { ...options, limit: 50 })
 
   const keywordOnly = keywordResults.filter(r => !semanticIds.has(r.id))
   const combined = [...semanticResults, ...keywordOnly]
@@ -139,16 +166,27 @@ export async function hybridSearch(
   return combined.slice(0, options.limit ?? 10)
 }
 
-export async function ensureProductEmbedding(productId: number): Promise<boolean> {
-  const product = await prisma.product.findUnique({
-    where: { id: productId },
-    select: { name: true, description: true, category: true, brand: true, sku: true },
-  }) as (Pick<Product, 'name' | 'description' | 'category' | 'brand' | 'sku'> & { embedding: unknown }) | null
+/** Generate and store an embedding for one product, tenant-scoped. */
+export async function ensureProductEmbedding(
+  productId: number,
+  ctx: TenantContext,
+): Promise<boolean> {
+  const rows = await withTenantContext(prisma, ctx, (tx) =>
+    tx.$queryRaw<
+      Array<Pick<Product, 'name' | 'description' | 'category' | 'brand' | 'sku'> & {
+        has_embedding: boolean
+      }>
+    >`
+      SELECT name, description, category, brand, sku,
+             (embedding IS NOT NULL) AS has_embedding
+      FROM "Product"
+      WHERE id = ${productId}
+    `,
+  )
 
+  const product = rows[0]
   if (!product) return false
-  
-  const hasEmbedding = (product as any).embedding !== null && (product as any).embedding !== undefined
-  if (hasEmbedding) return true
+  if (product.has_embedding) return true
 
   const text = buildProductText(product)
   const embedding = await embedText(text)
@@ -156,7 +194,9 @@ export async function ensureProductEmbedding(productId: number): Promise<boolean
 
   try {
     const vectorStr = arrayToPgVector(embedding)
-    await prisma.$executeRaw`UPDATE "Product" SET embedding = ${vectorStr}::vector WHERE id = ${productId}`
+    await withTenantContext(prisma, ctx, (tx) =>
+      tx.$executeRaw`UPDATE "Product" SET embedding = ${vectorStr}::vector WHERE id = ${productId}`,
+    )
     return true
   } catch (error) {
     console.error('[semantic] Failed to store embedding:', error)
@@ -164,6 +204,13 @@ export async function ensureProductEmbedding(productId: number): Promise<boolean
   }
 }
 
+/**
+ * Backfill embeddings for every product missing one.
+ *
+ * MAINTENANCE JOB — cross-tenant by design. It must run with the privileged
+ * `MIGRATION_DATABASE_URL` role (see scripts/embed-products.ts); under the
+ * runtime `app_user` role with no tenant context, RLS makes this a no-op.
+ */
 export async function embedAllProducts(): Promise<{ success: number; failed: number }> {
   const products = await prisma.$queryRaw<Pick<Product, 'id' | 'name' | 'description' | 'category' | 'brand' | 'sku'>[]>`
     SELECT id, name, description, category, brand, sku FROM "Product" WHERE embedding IS NULL
@@ -175,7 +222,7 @@ export async function embedAllProducts(): Promise<{ success: number; failed: num
   for (const product of products) {
     const text = buildProductText(product)
     const embedding = await embedText(text)
-    
+
     if (!embedding) {
       failed++
       continue

@@ -2,18 +2,28 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
+import { withTenantContext } from "@/lib/db/tenant-context";
 
 export async function GET() {
     const session = await getServerSession(authOptions);
 
-    if (!session) {
+    if (!session?.user?.id) {
         return new NextResponse("Unauthorized", { status: 401 });
     }
 
+    const organizationId = session.user.organizationId;
+    if (!organizationId) {
+        // Fail closed: a user without a tenant cannot read tenant data.
+        return new NextResponse("Forbidden — no organization context", { status: 403 });
+    }
+
     try {
-        const products = await prisma.product.findMany({
-            orderBy: { id: 'asc' },
-        });
+        // `Product` is under RLS. The query only sees rows for this tenant.
+        const products = await withTenantContext(
+            prisma,
+            { organizationId, userId: session.user.id },
+            (tx) => tx.product.findMany({ orderBy: { id: 'asc' } }),
+        );
 
         const formattedProducts = products.map(product => {
             // Compute status based on stock

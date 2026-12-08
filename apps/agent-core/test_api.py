@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Test script for Agent Core API"""
 
+import pytest
 import requests
 from jose import jwt
+
+pytestmark = pytest.mark.integration
 
 BASE_URL = "http://localhost:8000"
 JWT_SECRET = "test-secret-change-in-prod-min-32-chars-long"

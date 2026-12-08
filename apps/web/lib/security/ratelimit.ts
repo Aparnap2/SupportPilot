@@ -32,9 +32,11 @@ export async function rateLimit(
     }
   } catch {
     if (process.env.NODE_ENV !== 'test') {
-      console.error('[ratelimit] Redis unavailable — failing open')
+      console.error('[ratelimit] Redis unavailable — failing closed in production')
     }
-    return { allowed: true, remaining: max, resetAt: now + window }
+    // Fail closed in production; fail open only in test/dev to keep local dev usable.
+    const allowed = process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development'
+    return { allowed, remaining: allowed ? max : 0, resetAt: now + window }
   }
 }
 

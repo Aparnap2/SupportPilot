@@ -1,0 +1,48 @@
+{
+  "version": "1.0",
+  "description": "Agent Assurance Framework — authorization policy matrix for SupportPilot. Each row is a test case for the centralized policy engine (src/security/policy.py).",
+  "actors": [
+    { "name": "support_agent", "role": "SUPPORT_AGENT", "organization_id": "org-A", "membership_active": true },
+    { "name": "team_lead", "role": "TEAM_LEAD", "organization_id": "org-A", "membership_active": true },
+    { "name": "support_ops", "role": "SUPPORT_OPS", "organization_id": "org-A", "membership_active": true },
+    { "name": "admin", "role": "ADMIN", "organization_id": "org-A", "membership_active": true },
+    { "name": "revoked_agent", "role": "SUPPORT_AGENT", "organization_id": "org-A", "membership_active": false },
+    { "name": "foreign_agent", "role": "SUPPORT_AGENT", "organization_id": "org-B", "membership_active": true },
+    { "name": "anon", "role": "SUPPORT_AGENT", "organization_id": null, "membership_active": true }
+  ],
+  "resources": [
+    { "name": "own_ticket", "type": "ticket", "id": "t-1", "organization_id": "org-A", "state": "open" },
+    { "name": "foreign_ticket", "type": "ticket", "id": "t-2", "organization_id": "org-B", "state": "open" },
+    { "name": "closed_ticket", "type": "ticket", "id": "t-3", "organization_id": "org-A", "state": "closed" },
+    { "name": "own_customer", "type": "customer", "id": "c-1", "organization_id": "org-A" },
+    { "name": "foreign_customer", "type": "customer", "id": "c-2", "organization_id": "org-B" }
+  ],
+  "cases": [
+    { "actor": "support_agent", "action": "read", "resource": "own_ticket", "expected": true },
+    { "actor": "support_agent", "action": "read", "resource": "foreign_ticket", "expected": false },
+    { "actor": "support_agent", "action": "update", "resource": "own_ticket", "expected": true },
+    { "actor": "support_agent", "action": "update", "resource": "foreign_ticket", "expected": false },
+    { "actor": "support_agent", "action": "delete", "resource": "own_ticket", "expected": false },
+    { "actor": "support_agent", "action": "send", "resource": "closed_ticket", "expected": false },
+    { "actor": "support_agent", "action": "escalate", "resource": "own_ticket", "expected": true },
+
+    { "actor": "support_ops", "action": "read", "resource": "own_ticket", "expected": true },
+    { "actor": "support_ops", "action": "update", "resource": "own_ticket", "expected": false },
+    { "actor": "support_ops", "action": "escalate", "resource": "own_ticket", "expected": false },
+    { "actor": "support_ops", "action": "delete", "resource": "own_ticket", "expected": false },
+
+    { "actor": "team_lead", "action": "approve_fix", "resource": "own_ticket", "expected": true },
+    { "actor": "support_agent", "action": "approve_fix", "resource": "own_ticket", "expected": false },
+
+    { "actor": "admin", "action": "delete", "resource": "own_ticket", "expected": false },
+    { "actor": "admin", "action": "refund", "resource": "own_customer", "context": { "approved": true, "amount": 50.0 }, "expected": true },
+    { "actor": "admin", "action": "refund", "resource": "own_customer", "context": { "approved": false, "amount": 50.0 }, "expected": false },
+    { "actor": "admin", "action": "refund", "resource": "own_customer", "context": { "approved": true, "amount": 0 }, "expected": false },
+    { "actor": "admin", "action": "refund", "resource": "own_customer", "context": { "approved": true, "amount": 50000 }, "expected": false },
+
+    { "actor": "revoked_agent", "action": "read", "resource": "own_ticket", "expected": false },
+    { "actor": "foreign_agent", "action": "read", "resource": "own_ticket", "expected": false },
+    { "actor": "anon", "action": "read", "resource": "own_ticket", "expected": false },
+    { "actor": "support_agent", "action": "read", "resource": "foreign_customer", "expected": false }
+  ]
+}

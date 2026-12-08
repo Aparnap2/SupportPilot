@@ -1,0 +1,10 @@
+# Production desired state (image tags only; no secrets)
+WEB_IMAGE=ghcr.io/OWNER/REPO/web:latest
+AGENT_CORE_IMAGE=ghcr.io/OWNER/REPO/agent-core:latest
+COMMERCE_API_IMAGE=ghcr.io/OWNER/REPO/commerce-api:latest
+IMAGE_TAG=latest
+
+# Runtime env var references (set in GitHub Environments / secrets)
+# DATABASE_URL=${{ secrets.PRODUCTION_DATABASE_URL }}
+# REDIS_URL=${{ secrets.PRODUCTION_REDIS_URL }}
+# AZURE_OPENAI_API_KEY=${{ secrets.AZURE_OPENAI_API_KEY }}
