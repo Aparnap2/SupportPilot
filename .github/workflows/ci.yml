@@ -164,7 +164,9 @@ jobs:
 
   browser-journey:
     name: Browser journey (Playwright, real Postgres)
-    runs-on: ubuntu-latest
+    # Playwright 1.58 has no Chromium build for ubuntu-26.04 (the current
+    # ubuntu-latest); pin to 24.04 where --with-deps install works.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: pgvector/pgvector:pg16
