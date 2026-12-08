@@ -150,8 +150,13 @@ Then open <http://localhost:3000/auth/login> and sign in as
    on the approval card; approve it and inspect the audit trail (exactly one
    `EXECUTED` event). Asking again / resuming twice cannot re-dispatch.
 
-Captured evidence from the automated run: [`docs/demo/`](docs/demo/)
-(01 evidence → 02 approval pause → 03 audit). Other demo accounts:
+Captured evidence from the automated run ([`docs/demo/`](docs/demo/)):
+
+| 1. Tenant-Scoped Evidence | 2. Human-in-the-Loop Approval | 3. Auditable Single Execution |
+| :---: | :---: | :---: |
+| ![Tenant-scoped evidence](docs/demo/01-evidence.png) | ![Approval paused](docs/demo/02-approval-paused.png) | ![Audit executed](docs/demo/03-audit-executed.png) |
+
+Other demo accounts:
 `agent@demo.local` (SUPPORT_AGENT), `admin@demo.local`,
 `agent-b@demo.local` / `lead-b@demo.local` (org-B), `revoked@demo.local`
 (membership revoked mid-test in the negative suite). All use the same demo
