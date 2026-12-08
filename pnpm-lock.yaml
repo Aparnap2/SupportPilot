@@ -266,6 +266,9 @@ importers:
       playwright:
         specifier: ^1.58.0
         version: 1.58.2
+      '@playwright/test':
+        specifier: ^1.58.0
+        version: 1.58.2
       postcss:
         specifier: ^8.5.3
         version: 8.5.8
