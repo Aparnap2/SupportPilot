@@ -59,6 +59,22 @@ model Membership {
   @@map("memberships")
 }
 
+/// Agent run ownership for checkpoint/resume authorization.
+/// Table created by migration 20261205000000_add_agent_runs; modeled here
+/// so `prisma migrate diff` stays drift-free. Written by agent-core.
+model AgentRun {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  threadId        String    @unique @map("thread_id")
+  userId          String    @map("user_id")
+  organizationId  String?   @map("organization_id")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastResumedAt   DateTime? @map("last_resumed_at") @db.Timestamptz(6)
+
+  @@index([userId], map: "agent_runs_user_id_idx")
+  @@index([organizationId], map: "agent_runs_org_id_idx")
+  @@map("agent_runs")
+}
+
 /// Shopping Cart (per-user, single active cart)
 /// Uses JSONB for items to avoid N+1 queries on cart retrieval
 model Cart {
