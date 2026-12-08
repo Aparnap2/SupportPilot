@@ -176,6 +176,9 @@ importers:
       '@langchain/langgraph-checkpoint-redis':
         specifier: ^1.0.1
         version: 1.0.2(@langchain/core@1.1.29(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.19.0)(zod@4.3.6)))(@langchain/langgraph-checkpoint@1.0.0(@langchain/core@1.1.29(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.19.0)(zod@4.3.6))))
+      '@langchain/langgraph-sdk':
+        specifier: ^1.6.5
+        version: 1.6.5(@langchain/core@1.1.29(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.19.0)(zod@4.3.6)))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       '@langchain/openai':
         specifier: ^1.2.11
         version: 1.2.11(@langchain/core@1.1.29(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.19.0)(zod@4.3.6)))(ws@8.19.0)
