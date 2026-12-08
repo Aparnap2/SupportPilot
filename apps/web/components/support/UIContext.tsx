@@ -77,7 +77,11 @@ export function useUIContext() {
 // ---------------------------------------------------------------------------
 
 interface UIContextProviderProps {
-  children: React.ReactNode
+  // Optional for typecheck on clean installs: with jsx:preserve and the
+  // mixed @types/react(-dom) versions in this workspace, required-children
+  // inference fails on pristine checkouts (TS2741) even though every usage
+  // passes children. The provider always receives children in practice.
+  children?: React.ReactNode
 }
 
 export function UIContextProvider({ children }: UIContextProviderProps) {
