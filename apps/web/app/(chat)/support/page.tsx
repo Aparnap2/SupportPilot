@@ -363,9 +363,7 @@ export default function SupportWorkspacePage() {
 
   return (
     <Shell rail={<Rail />}>
-      <UIContextProvider>
-        <SupportWorkspace session={session!} />
-      </UIContextProvider>
+      <UIContextProvider children={<SupportWorkspace session={session!} />} />
     </Shell>
   )
 }
