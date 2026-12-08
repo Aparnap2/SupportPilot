@@ -179,3 +179,28 @@ export function checkSupportRouteAccess(role: string, path: string): boolean {
   }
   return false;
 }
+
+/**
+ * Map the persisted identity (application role + org membership role) onto
+ * the support-workspace role the agent-core policy engine understands
+ * (SUPPORT_AGENT / TEAM_LEAD / SUPPORT_OPS / ADMIN).
+ *
+ * This is the single place that translation happens: NextAuth puts the
+ * result in the session token, middleware forwards it as `x-role`, and the
+ * web proxy puts it in the agent token. Defaults to least-privilege
+ * SUPPORT_OPS when nothing maps.
+ */
+export function supportRoleFor(
+  orgRole?: string | null,
+  appRole?: string | null,
+): SupportRole {
+  const org = (orgRole ?? '').toUpperCase();
+  const app = (appRole ?? '').toUpperCase();
+
+  if (app === 'ADMIN' || org === 'ADMIN' || org === 'OWNER') return 'ADMIN';
+  if (org === 'SUPPORT_MANAGER') return 'TEAM_LEAD';
+  if (org === 'SUPPORT_AGENT') return 'SUPPORT_AGENT';
+  if (org === 'VIEWER') return 'SUPPORT_OPS';
+  if (app === 'SUPPORT') return 'SUPPORT_AGENT';
+  return 'SUPPORT_OPS';
+}

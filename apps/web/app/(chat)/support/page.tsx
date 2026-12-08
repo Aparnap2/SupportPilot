@@ -53,6 +53,8 @@ const EscalationCard = dynamicLoader(() => import('@/components/genui/support/Es
 interface SessionInfo {
   userId: string
   role: string
+  supportRole?: string
+  organizationId?: string
   name?: string
   sfOrg?: string
 }
@@ -309,6 +311,12 @@ function renderSupportUIComponent(ui: UIComponent, index: number) {
         </div>
       )
 
+    // approve_fix proposal + proactive-scan payloads are transport signals,
+    // not display cards: approval state is shown by the approval card above.
+    case 'approval-required':
+    case 'proposed-fix':
+      return null
+
     default:
       return (
         <div key={`ui-${index}`} className="text-xs text-gray-400 italic px-2 py-1 bg-gray-50 rounded-lg border border-gray-200">
@@ -374,8 +382,16 @@ function SupportWorkspace({ session }: { session: SessionInfo }) {
   const [isLoading, setIsLoading] = useState(false)
   const [lastFailedText, setLastFailedText] = useState<string | null>(null)
   const [streamError, setStreamError] = useState<string | null>(null)
+  const [approval, setApproval] = useState<{ threadId: string; payload: Record<string, unknown> } | null>(null)
+  const [approvalBusy, setApprovalBusy] = useState(false)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
+  const [auditEvents, setAuditEvents] = useState<Array<Record<string, unknown>>>([])
+  const threadIdRef = useRef<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const streamTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const supportRole = session?.supportRole || session?.role || ''
+  const canApprove = supportRole === 'TEAM_LEAD' || supportRole === 'ADMIN'
 
   // Expose for E2E testing (guarded against SSR)
   useEffect(() => {
@@ -433,6 +449,7 @@ function SupportWorkspace({ session }: { session: SessionInfo }) {
         body: JSON.stringify({
           messages: [{ role: 'user', content: text }],
           user_id: session?.userId || 'support-agent',
+          ...(threadIdRef.current ? { thread_id: threadIdRef.current } : {}),
         }),
         signal: controller.signal,
       })
@@ -479,6 +496,13 @@ function SupportWorkspace({ session }: { session: SessionInfo }) {
             try {
               const parsed = JSON.parse(raw)
 
+              // ── thread_id — conversation/run identifier from agent-core ──
+              if (eventType === 'thread_id') {
+                const tid = (parsed as { threadId?: string })?.threadId
+                if (tid) threadIdRef.current = tid
+                continue
+              }
+
               // ── messages/partial — AI text chunks (canonical) ──
               if (eventType === 'messages/partial') {
                 const msgs = Array.isArray(parsed) ? parsed : [parsed]
@@ -504,6 +528,14 @@ function SupportWorkspace({ session }: { session: SessionInfo }) {
                   const props = (parsed.props ?? {}) as Record<string, unknown>
                   setUIComponents(prev => [...prev, { type: name, props }])
                   addUIPayload(name, props)
+                } else if (parsed?.type === 'approval_required') {
+                  const tid = (parsed.thread_id as string) || threadIdRef.current || ''
+                  if (parsed.thread_id) threadIdRef.current = parsed.thread_id as string
+                  setApproval({
+                    threadId: tid,
+                    payload: (parsed.payload ?? {}) as Record<string, unknown>,
+                  })
+                  setApprovalError(null)
                 }
                 continue
               }
@@ -529,36 +561,11 @@ function SupportWorkspace({ session }: { session: SessionInfo }) {
                 continue
               }
 
-              // ═══════════════════════════════════════════════════════
-              // Backward-compatible event types (legacy chat.py format)
-              // ═══════════════════════════════════════════════════════
-
-              // ── delta — legacy AI text chunks ──
-              if (eventType === 'delta') {
-                const content = parsed.content || ''
-                if (content) {
-                  setMessages(prev => {
-                    const last = prev[prev.length - 1]
-                    if (last?.role === 'assistant') {
-                      return [...prev.slice(0, -1), { ...last, content: last.content + content }]
-                    }
-                    return [...prev, { role: 'assistant', content }]
-                  })
-                }
-                continue
-              }
-
-              // ── ui_actions — legacy GenUI payload ──
-              if (eventType === 'ui_actions') {
-                const actions = parsed.actions || []
-                for (const action of actions) {
-                  if (action?.name) {
-                    const name = action.name as string
-                    const props = (action.props ?? {}) as Record<string, unknown>
-                    setUIComponents(prev => [...prev, { type: name, props }])
-                    addUIPayload(name, props)
-                  }
-                }
+              // ── delta / ui_actions — legacy duplicates of the canonical
+              // messages/partial + custom events above. The backend emits
+              // both for API compatibility; rendering both would duplicate
+              // every message/card, so they are intentionally ignored here.
+              if (eventType === 'delta' || eventType === 'ui_actions') {
                 continue
               }
 
@@ -613,10 +620,57 @@ function SupportWorkspace({ session }: { session: SessionInfo }) {
     }
   }, [lastFailedText])
 
+  // ── Human approval (HITL resume) ─────────────────────────────────────
+  // The decision is posted to the web proxy, which mints an agent token for
+  // THIS session's user. Agent-core re-verifies approver authority, tenant,
+  // ownership and membership, then resumes the paused graph exactly once.
+  const resolveApproval = async (decision: 'APPROVED' | 'REJECTED') => {
+    if (!approval || approvalBusy) return
+    setApprovalBusy(true)
+    setApprovalError(null)
+    try {
+      const res = await fetch('/api/agent/resume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ thread_id: approval.threadId, decision }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setApprovalError(
+          (data as { detail?: string; error?: string }).detail ||
+            (data as { error?: string }).error ||
+            `Approval failed (${res.status})`,
+        )
+        return
+      }
+      setApproval(null)
+      if (Array.isArray((data as { audit?: unknown }).audit)) {
+        setAuditEvents((data as { audit: Array<Record<string, unknown>> }).audit)
+      }
+      const summary =
+        (data as { summary?: string }).summary ||
+        (decision === 'APPROVED'
+          ? 'The approved action was executed exactly once through the approval-bound execution path.'
+          : 'The proposed action was rejected and nothing was executed.')
+      setMessages(prev => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: summary,
+          id: `resume-${Date.now().toString()}`,
+        },
+      ])
+    } catch (err) {
+      setApprovalError(err instanceof Error ? err.message : 'Approval request failed')
+    } finally {
+      setApprovalBusy(false)
+    }
+  }
+
   // Scroll to bottom on new content
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, uiComponents])
+  }, [messages, uiComponents, approval, auditEvents])
 
   // ── Ready state — the full support workspace with GenUI rendering ────
   return (
@@ -684,6 +738,87 @@ function SupportWorkspace({ session }: { session: SessionInfo }) {
             {/* GenUI components */}
             {uiComponents.map((ui, i) => renderSupportUIComponent(ui, i))}
 
+            {/* HITL approval card — only a TEAM_LEAD/ADMIN session can act. */}
+            {approval && (
+              <div
+                data-testid="approval-card"
+                className="w-full rounded-2xl border-2 border-amber-300 bg-amber-50 px-5 py-4 shadow-sm"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle size={18} className="text-amber-600" />
+                  <h3 className="text-sm font-semibold text-amber-900">
+                    Approval required
+                  </h3>
+                </div>
+                <p className="mt-2 text-sm text-amber-900">
+                  {(approval.payload.message as string) ||
+                    `Approval required for ${String(approval.payload.action_type ?? 'action')} on case ${String(approval.payload.case_id ?? '')}.`}
+                </p>
+                <p className="mt-1 text-xs text-amber-700">
+                  Run ID: <span data-testid="approval-thread-id">{approval.threadId}</span>
+                  {' · '}Case: {String(approval.payload.case_id ?? '—')}
+                  {' · '}Action: {String(approval.payload.action_type ?? '—')}
+                </p>
+                {approvalError && (
+                  <p data-testid="approval-error" className="mt-2 text-sm text-red-700">
+                    {approvalError}
+                  </p>
+                )}
+                {canApprove ? (
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      data-testid="approve-btn"
+                      disabled={approvalBusy}
+                      onClick={() => resolveApproval('APPROVED')}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      {approvalBusy ? 'Processing…' : 'Approve'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="reject-btn"
+                      disabled={approvalBusy}
+                      onClick={() => resolveApproval('REJECTED')}
+                      className="rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-amber-800">
+                    A TEAM_LEAD or ADMIN must approve this action. Your role
+                    ({supportRole || 'unknown'}) cannot approve.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Audit trail for the most recently resolved run. */}
+            {auditEvents.length > 0 && (
+              <div
+                data-testid="audit-trail"
+                className="w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 shadow-sm"
+              >
+                <h3 className="text-sm font-semibold text-gray-900">Audit trail</h3>
+                <ul className="mt-2 space-y-1.5 text-xs text-gray-700">
+                  {auditEvents.map((event, i) => (
+                    <li key={i} data-testid="audit-event">
+                      <span className="font-semibold">{String(event.event ?? '')}</span>
+                      {event.action ? <> · action: {String(event.action)}</> : null}
+                      {event.resource ? <> · resource: {String(event.resource)}</> : null}
+                      {event.case_id ? <> · case: {String(event.case_id)}</> : null}
+                      {event.actor_id ? <> · actor: {String(event.actor_id)}</> : null}
+                      {event.approver_id ? <> · approver: {String(event.approver_id)}</> : null}
+                      {event.organization_id ? <> · org: {String(event.organization_id)}</> : null}
+                      {event.thread_id ? <> · run: {String(event.thread_id)}</> : null}
+                      {event.reason ? <> · reason: {String(event.reason)}</> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {/* Inline error with retry (connection failure or timeout) */}
             {streamError && lastFailedText && !isLoading && (
               <div className="flex justify-center">
@@ -730,6 +865,7 @@ function SupportWorkspace({ session }: { session: SessionInfo }) {
         <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 shrink-0">
           <div className="flex gap-3 items-end max-w-3xl mx-auto">
             <textarea
+              data-testid="chat-input"
               aria-label="Message input"
               value={input}
               onChange={e => setInput(e.target.value)}

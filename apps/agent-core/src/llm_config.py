@@ -150,6 +150,156 @@ class MockLLM:
         return self
 
 
+class ScriptedLLM:
+    """Deterministic LLM for the demo/test journey.
+
+    It decides *which real tool* to call from the user's message — the one
+    thing an LLM legitimately does — and then hands control to the actual
+    tools, policy engine, tenant filtering and HITL approval path. It does
+    NOT fabricate data, bypass authorization, or execute anything itself.
+
+    This exists so the browser journey exercises the real deterministic
+    controls end-to-end in CI without a paid/live model. It is clearly a
+    test/demo provider (LLM_PROVIDER=scripted), not a product feature.
+    """
+
+    model_name = "scripted-llm"
+
+    ABSTAIN_TEXT = (
+        "I couldn't find relevant evidence for that in the knowledge base, "
+        "so I won't guess. Please rephrase with a support topic (for example "
+        "a login, billing, or case question), or escalate this to a human."
+    )
+
+    def bind_tools(self, tools):
+        return self
+
+    # ── helpers ────────────────────────────────────────────────────
+    @staticmethod
+    def _case_id(text: str) -> str:
+        import re
+
+        match = re.search(r"\b(500\d{6})\b", text)
+        return match.group(1) if match else "500000000"
+
+    @staticmethod
+    def _tool_call(name: str, args: dict, call_id: str = "call_1"):
+        from langchain_core.messages import AIMessage
+
+        return AIMessage(
+            content="",
+            tool_calls=[{
+                "name": name,
+                "args": args,
+                "id": call_id,
+                "type": "tool_call",
+            }],
+        )
+
+    @staticmethod
+    def _final_text(messages) -> str:
+        import json as _json
+
+        from langchain_core.messages import ToolMessage
+
+        for msg in reversed(messages):
+            if not isinstance(msg, ToolMessage):
+                continue
+            try:
+                data = _json.loads(msg.content)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            if "articles" in data:
+                n = data.get("count", len(data.get("articles") or []))
+                if n == 0:
+                    return (
+                        "I couldn't find any knowledge-base evidence for your "
+                        "tenant, so I won't guess. Please rephrase, or escalate "
+                        "this to a human."
+                    )
+                return (
+                    f"I found {n} knowledge-base article(s) that address this. "
+                    "The sources are shown above so you can verify the answer."
+                )
+            if "cases" in data or "case" in data:
+                return "Here is the case information I found."
+            if data.get("status") == "success":
+                return (
+                    "The approved action was executed exactly once through the "
+                    "approval-bound execution path."
+                )
+            if data.get("status") == "blocked":
+                return (
+                    "That action was blocked: " + str(data.get("error", "not permitted"))
+                )
+            if data.get("status") == "error":
+                return "The action could not be completed: " + str(data.get("error"))
+        return "I've completed your request."
+
+    async def ainvoke(self, messages, config=None, **kwargs):
+        from langchain_core.messages import AIMessage, HumanMessage
+
+        # Find the most recent user turn, and whether we already acted on it.
+        last_human_idx = None
+        for idx in range(len(messages) - 1, -1, -1):
+            if isinstance(messages[idx], HumanMessage):
+                last_human_idx = idx
+                break
+
+        if last_human_idx is None:
+            return AIMessage(content="How can I help with your cases or knowledge base?")
+
+        acted = any(
+            isinstance(m, AIMessage) and getattr(m, "tool_calls", None)
+            for m in messages[last_human_idx + 1:]
+        )
+        if acted:
+            return AIMessage(content=self._final_text(messages))
+
+        text = (messages[last_human_idx].content or "").lower()
+        case_id = self._case_id(text)
+
+        if "escalate" in text or "handoff" in text:
+            return self._tool_call(
+                "escalate_case",
+                {"case_id": case_id, "reason": "Customer request requires team lead review"},
+            )
+
+        if any(k in text for k in ("update", "close", "resolve", "fix")):
+            actions = [{
+                "step": 1,
+                "action": "update_case",
+                "tool": "update_case",
+                "params": {"case_id": case_id, "fields": {"status": "Closed"}},
+                "description": "Close the case after resolving the customer's issue",
+            }]
+            return self._tool_call(
+                "approve_fix",
+                {"case_id": case_id, "actions": actions},
+            )
+
+        if any(k in text for k in ("customer", "contact", "account")):
+            return self._tool_call(
+                "get_customer_context",
+                {"account_id": "acc-001"},
+            )
+
+        if any(k in text for k in ("password", "login", "reset", "kb", "knowledge", "article")):
+            return self._tool_call("search_knowledge_base", {"query": "login"})
+
+        if any(k in text for k in ("billing", "payment", "invoice")):
+            return self._tool_call("search_knowledge_base", {"query": "billing"})
+
+        if any(k in text for k in ("case", "ticket", "show", "find", "list")):
+            return self._tool_call("search_salesforce_cases", {"query": "*"})
+
+        # Insufficient evidence: do not fabricate an answer. Abstain and
+        # invite a rephrase or human escalation instead of guessing.
+        return AIMessage(content=self.ABSTAIN_TEXT)
+
+
 class ThinkTagStrippingLLM:
     """Wrapper around ChatOpenAI that strips `<think>...</think>` blocks.
 
@@ -238,6 +388,10 @@ def create_llm(temperature: float = 0) -> "ChatOpenAI | MockLLM | FallbackLLM":
     if provider == "mock":
         logger.info("✅ Mock LLM initialized (LLM_PROVIDER=mock)")
         return MockLLM()
+
+    if provider == "scripted":
+        logger.info("✅ Scripted deterministic LLM initialized (LLM_PROVIDER=scripted)")
+        return ScriptedLLM()
 
     from langchain_openai import ChatOpenAI
 

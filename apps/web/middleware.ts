@@ -20,7 +20,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
-import { checkRouteAccess, checkSupportRouteAccess, SUPPORT_ROUTES } from '@/lib/auth/rbac';
+import { checkRouteAccess, checkSupportRouteAccess, SUPPORT_ROUTES, supportRoleFor } from '@/lib/auth/rbac';
 import type { AppRole } from '@/lib/auth/jwt';
 
 /**
@@ -43,18 +43,30 @@ const PUBLIC_PATH_PREFIXES = [
  */
 async function parseSession(
   req: NextRequest,
-): Promise<{ role: AppRole; userId: string; organizationId?: string; orgRole?: string; sfOrgMapping?: string } | null> {
+): Promise<{
+  role: AppRole;
+  supportRole: string;
+  userId: string;
+  organizationId?: string;
+  orgRole?: string;
+  sfOrgMapping?: string;
+} | null> {
   try {
     const token = await getToken({
       req,
       secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
     });
     if (!token) return null;
+    const appRole = ((token.role as AppRole) ?? 'SUPPORT') as AppRole;
+    const orgRole = token.orgRole as string | undefined;
     return {
-      role: (token.role as AppRole) ?? 'SUPPORT',
+      role: appRole,
+      supportRole:
+        (token.supportRole as string | undefined) ??
+        supportRoleFor(orgRole, appRole),
       userId: (token.id as string) ?? (token.sub as string),
       organizationId: token.organizationId as string | undefined,
-      orgRole: token.orgRole as string | undefined,
+      orgRole,
       sfOrgMapping: token.sfOrgMapping as string | undefined,
     };
   } catch {
@@ -96,10 +108,10 @@ export async function middleware(req: NextRequest) {
   );
 
   if (supportRouteMatch) {
-    const hasAccess = checkSupportRouteAccess(session?.role ?? '', path);
+    const hasAccess = checkSupportRouteAccess(session?.supportRole ?? '', path);
     if (!hasAccess) {
       console.log(
-        `[Auth] Support route blocked ${path} for ${session?.userId ?? 'anonymous'} (role: ${session?.role ?? 'none'})`,
+        `[Auth] Support route blocked ${path} for ${session?.userId ?? 'anonymous'} (support role: ${session?.supportRole ?? 'none'})`,
       );
       return NextResponse.redirect(new URL('/chat', req.url));
     }
@@ -108,6 +120,9 @@ export async function middleware(req: NextRequest) {
   // ── Forward identity as REQUEST headers (authoritative) ─────────────
   // Overwrite any client-supplied identity headers with values derived
   // from the verified JWT. Route handlers must read these request headers.
+  // NOTE: `x-role` carries the *support-workspace* role (SUPPORT_AGENT /
+  // TEAM_LEAD / …) because that is what agent-core's policy engine expects;
+  // the coarse application role stays internal to middleware routing above.
   const requestHeaders = new Headers(req.headers)
   // Strip inbound identity headers first
   for (const h of ['x-user-id', 'x-role', 'x-org-id', 'x-org-role', 'x-sf-org', 'x-test-mode']) {
@@ -115,7 +130,7 @@ export async function middleware(req: NextRequest) {
   }
   if (session) {
     requestHeaders.set('x-user-id', session.userId)
-    requestHeaders.set('x-role', session.role)
+    requestHeaders.set('x-role', session.supportRole)
     if (session.organizationId) requestHeaders.set('x-org-id', session.organizationId)
     if (session.orgRole) requestHeaders.set('x-org-role', session.orgRole)
     if (session.sfOrgMapping) requestHeaders.set('x-sf-org', session.sfOrgMapping)

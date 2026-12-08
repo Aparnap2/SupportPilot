@@ -17,6 +17,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { findUserForLogin, findPrimaryMembership } from '@/lib/auth/user-store';
 import { checkLoginRateLimit } from '@/lib/auth/rate-limit';
+import { supportRoleFor } from '@/lib/auth/rbac';
 
 const credentialsSchema = z.object({
   email: z.string().email(),
@@ -70,13 +71,19 @@ export const authOptions: NextAuthOptions = {
         }
 
         const membership = await findPrimaryMembership(user.id);
+        const organizationId =
+          membership?.organizationId ?? user.defaultOrgId ?? undefined;
+        const orgRole = membership?.role ?? undefined;
         return {
           id: user.id,
           email: user.email,
           name: user.name ?? undefined,
           role: user.role,
-          organizationId: membership?.organizationId ?? user.defaultOrgId ?? undefined,
-          orgRole: membership?.role ?? undefined,
+          organizationId,
+          orgRole,
+          // Canonical support-workspace role (SUPPORT_AGENT/TEAM_LEAD/…).
+          // Derived from the authoritative membership role at login time.
+          supportRole: supportRoleFor(orgRole, user.role),
         };
       },
     }),
@@ -88,6 +95,12 @@ export const authOptions: NextAuthOptions = {
         token.role = (user as { role?: string }).role ?? 'SUPPORT';
         token.organizationId = (user as { organizationId?: string }).organizationId;
         token.orgRole = (user as { orgRole?: string }).orgRole;
+        token.supportRole =
+          (user as { supportRole?: string }).supportRole ??
+          supportRoleFor(
+            (user as { orgRole?: string }).orgRole,
+            (user as { role?: string }).role,
+          );
       }
       return token;
     },
@@ -97,6 +110,7 @@ export const authOptions: NextAuthOptions = {
         (session.user as { role?: string }).role = token.role as string;
         (session.user as { organizationId?: string }).organizationId = token.organizationId as string | undefined;
         (session.user as { orgRole?: string }).orgRole = token.orgRole as string | undefined;
+        (session.user as { supportRole?: string }).supportRole = token.supportRole as string | undefined;
       }
       return session;
     },

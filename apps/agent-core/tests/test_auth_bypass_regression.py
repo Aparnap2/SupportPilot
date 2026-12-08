@@ -126,9 +126,28 @@ class TestResumeOwnership:
         resp = await client.post(
             "/resume",
             json={"thread_id": "t1", "decision": "APPROVED"},
-            headers=auth_headers(user_id="alice", organization_id="org-1"),
+            headers=auth_headers(user_id="alice", role="SUPPORT_AGENT", organization_id="org-1"),
         )
         assert resp.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_resume_other_users_thread_as_lead_reaches_pending_check(self, client, auth_headers, monkeypatch):
+        """A same-tenant TEAM_LEAD who is not the run owner is a legitimate
+        HITL approver: the ownership gate passes and the request is decided
+        by the pending-interrupt check (409 here — no paused run in the
+        in-memory checkpointer for this fake thread)."""
+        import db.client
+
+        async def fake_owner(thread_id):
+            return {"user_id": "bob", "organization_id": "org-1"}
+
+        monkeypatch.setattr(db.client, "get_agent_run_owner", fake_owner)
+        resp = await client.post(
+            "/resume",
+            json={"thread_id": "t-nonexistent", "decision": "APPROVED"},
+            headers=auth_headers(user_id="alice", role="TEAM_LEAD", organization_id="org-1"),
+        )
+        assert resp.status_code == 409
 
     @pytest.mark.asyncio
     async def test_resume_other_orgs_thread_is_403(self, client, auth_headers, monkeypatch):

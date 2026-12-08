@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from routers.chat import router as chat_router
 from src.dependencies import lifespan, get_pool
-from src.graph import graph
+from src.graph import app_graph as graph
 from src.sse import graph_to_sse
 from dotenv import load_dotenv
 from loguru import logger
@@ -73,7 +73,7 @@ async def stream_chat(request: Request, body: StreamRequest):
     config = {
         "configurable": {
             "user_id": user_id,
-            "thread_id": body.thread_id,
+            "thread_id": body.thread_id or __import__("uuid").uuid4().hex,
             "role": user_role,
             "organization_id": org_id,
         }
@@ -81,10 +81,10 @@ async def stream_chat(request: Request, body: StreamRequest):
     logger.info(f"Stream: user={user_id}, role={user_role}, org={org_id}")
 
     # Record run ownership for checkpoint/resume authorization (best-effort).
-    if body.thread_id:
+    if config["configurable"]["thread_id"]:
         try:
             from db.client import record_agent_run
-            await record_agent_run(body.thread_id, user_id, org_id)
+            await record_agent_run(config["configurable"]["thread_id"], user_id, org_id)
         except Exception as e:
             logger.warning(f"Could not record agent run: {e}")
 
@@ -93,6 +93,8 @@ async def stream_chat(request: Request, body: StreamRequest):
             "messages": lc_messages,
             "user_id": user_id,
             "user_role": user_role,
+            "organization_id": org_id,
+            "thread_id": config["configurable"]["thread_id"],
             "step_count": 0,
         },
         config=config,
@@ -161,9 +163,20 @@ async def resume_approval(request: Request, body: ResumeRequest):
     if owner is None:
         # Unknown thread — never allow resuming an unowned run.
         raise HTTPException(status_code=404, detail="Run not found")
-    if owner["user_id"] != caller_user_id:
-        raise HTTPException(status_code=403, detail="Not authorized to resume this run")
+    # Tenant boundary is absolute: a caller from another org can never resume.
     if owner["organization_id"] and owner["organization_id"] != caller_org_id:
+        raise HTTPException(status_code=403, detail="Not authorized to resume this run")
+    # Within the tenant, resume is allowed for the run owner OR for a
+    # TEAM_LEAD/ADMIN approver (the HITL approver is routinely a different
+    # person from the agent who proposed the action). The approver-authority
+    # check below still gates APPROVED decisions; a non-owner SUPPORT_AGENT
+    # is rejected here.
+    _caller_support_role = (
+        caller_role
+        if caller_role in ("TEAM_LEAD", "ADMIN", "SUPPORT_AGENT", "SUPPORT_OPS")
+        else caller_org_role
+    )
+    if owner["user_id"] != caller_user_id and _caller_support_role not in ("TEAM_LEAD", "ADMIN"):
         raise HTTPException(status_code=403, detail="Not authorized to resume this run")
 
     # Approver authority (fix 3): only an authenticated TEAM_LEAD/ADMIN with
@@ -186,8 +199,23 @@ async def resume_approval(request: Request, body: ResumeRequest):
 
     config = RunnableConfig(configurable={"thread_id": body.thread_id})
 
+    # Only an actually-paused run may be resumed. This prevents a second
+    # /resume from re-dispatching an action that already executed.
     try:
-        result = await graph.invoke(
+        pre_state = await graph.aget_state(config)
+        pending = any(
+            getattr(t, "interrupts", None) for t in (getattr(pre_state, "tasks", ()) or ())
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Unable to read run state for {body.thread_id}: {e}")
+        raise HTTPException(status_code=503, detail="Unable to verify run state")
+    if not pending:
+        raise HTTPException(
+            status_code=409, detail="Run is not awaiting approval"
+        )
+
+    try:
+        result = await graph.ainvoke(
             Command(resume={
                 "decision": body.decision,
                 "comments": body.comments,
@@ -197,12 +225,23 @@ async def resume_approval(request: Request, body: ResumeRequest):
             }),
             config=config
         )
-        
+
+        from src.support import audit as audit_log
+
+        summary = ""
+        if isinstance(result, dict):
+            for m in reversed(result.get("messages", []) or []):
+                if getattr(m, "type", "") == "ai" and getattr(m, "content", ""):
+                    summary = m.content
+                    break
+
         return {
             "success": True,
             "thread_id": body.thread_id,
             "decision": body.decision,
-            "result": "Graph resumed successfully"
+            "summary": summary,
+            "audit": audit_log.get_events(body.thread_id),
+            "executed_count": audit_log.count(body.thread_id, "EXECUTED"),
         }
     except Exception as e:
         logger.error(f"Error resuming graph: {e}")

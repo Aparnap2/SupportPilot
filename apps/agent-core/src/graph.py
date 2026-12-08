@@ -11,6 +11,7 @@ from loguru import logger
 from langfuse import observe, get_client
 from .tools import ALL_TOOLS, get_tools_for_role
 from .support.tools import proactive_scan
+from .support import audit as audit_log
 
 
 def strip_ui_from_messages(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -46,6 +47,7 @@ class AgentState(TypedDict):
     user_id: str
     user_role: Optional[str]
     organization_id: Optional[str]
+    thread_id: Optional[str]
     step_count: int
     last_tool_result: Optional[dict]
     requires_approval: Optional[bool]
@@ -360,6 +362,17 @@ def approval_gate_node(state: AgentState) -> dict:
     if approved:
         result["approval_bindings"] = _build_approval_bindings(state, approver_id)
 
+    audit_log.record(
+        state.get("thread_id"),
+        "APPROVAL_GRANTED" if approved else "APPROVAL_DENIED",
+        approver_id=approver_id,
+        decision=str(decision_label),
+        case_id=(state.get("approval_context") or {}).get("case_id", state.get("pending_fix_case_id")),
+        organization_id=state.get("organization_id"),
+        action_type=(state.get("approval_context") or {}).get("action_type"),
+        bindings_created=len(result.get("approval_bindings") or []),
+    )
+
     return result
 
 
@@ -427,6 +440,15 @@ def check_approval_node(state: AgentState) -> dict:
                     if pending:
                         out["pending_fix_actions"] = pending
                         out["pending_fix_case_id"] = case_id
+                    audit_log.record(
+                        state.get("thread_id"),
+                        "APPROVAL_REQUIRED",
+                        case_id=case_id,
+                        action_type=out["approval_context"]["action_type"],
+                        pending_actions=len(pending or []),
+                        actor_id=state.get("user_id"),
+                        organization_id=state.get("organization_id"),
+                    )
                     return out
             except (json.JSONDecodeError, AttributeError):
                 pass
@@ -601,6 +623,13 @@ class RoleAwareToolNode(ToolNode):
                 f"SECURITY: Policy blocked {len(policy_blocked)} tool call(s) "
                 f"for actor '{actor.user_id}': {[bc['name'] for bc in policy_blocked]}"
             )
+            for bc in policy_blocked:
+                audit_log.record(
+                    state.get("thread_id"), "TOOL_BLOCKED",
+                    tool=bc["name"], reason="policy_denied",
+                    actor_id=actor.user_id, role=actor.role,
+                    organization_id=actor.organization_id,
+                )
 
         if blocked_calls:
             logger.warning(
@@ -742,6 +771,12 @@ async def execute_fix_node(state: AgentState) -> dict:
 
         if matching is None:
             logger.warning(f"No approval binding for action {action_type} on {resource_id}; blocking")
+            audit_log.record(
+                state.get("thread_id"), "EXECUTION_BLOCKED",
+                action=action_type, resource=resource_id,
+                reason="approval_binding_missing",
+                actor_id=actor_id, organization_id=org_id,
+            )
             result_messages.append(ToolMessage(
                 content=json.dumps({"status": "blocked", "action": action_type, "error": "approval_binding_missing"}),
                 name="execute_fix", tool_call_id=f"fix_action_{i}", status="error"))
@@ -756,6 +791,12 @@ async def execute_fix_node(state: AgentState) -> dict:
             amount=params.get("amount"),
         ):
             logger.warning(f"Approval binding invalid for {action_type} on {resource_id}; blocking")
+            audit_log.record(
+                state.get("thread_id"), "EXECUTION_BLOCKED",
+                action=action_type, resource=resource_id,
+                reason="approval_binding_invalid",
+                actor_id=actor_id, organization_id=org_id,
+            )
             result_messages.append(ToolMessage(
                 content=json.dumps({"status": "blocked", "action": action_type, "error": "approval_binding_invalid"}),
                 name="execute_fix", tool_call_id=f"fix_action_{i}", status="error"))
@@ -763,6 +804,12 @@ async def execute_fix_node(state: AgentState) -> dict:
 
         # Atomically consume (single-use). APPROVED -> EXECUTING -> ...
         if not binding.consume():
+            audit_log.record(
+                state.get("thread_id"), "EXECUTION_BLOCKED",
+                action=action_type, resource=resource_id,
+                reason="approval_already_consumed",
+                actor_id=actor_id, organization_id=org_id,
+            )
             result_messages.append(ToolMessage(
                 content=json.dumps({"status": "blocked", "action": action_type, "error": "approval_already_consumed"}),
                 name="execute_fix", tool_call_id=f"fix_action_{i}", status="error"))
@@ -773,6 +820,11 @@ async def execute_fix_node(state: AgentState) -> dict:
         tool_fn = tool_map.get(action_type)
         if not tool_fn:
             logger.warning(f"Unknown fix action type: {action_type}")
+            audit_log.record(
+                state.get("thread_id"), "EXECUTION_BLOCKED",
+                action=action_type, resource=resource_id,
+                reason="unknown_action", actor_id=actor_id, organization_id=org_id,
+            )
             result_messages.append(
                 ToolMessage(
                     content=json.dumps({
@@ -788,8 +840,63 @@ async def execute_fix_node(state: AgentState) -> dict:
 
         try:
             logger.info(f"Executing fix action: {action_type} params={params}")
-            result = await tool_fn.ainvoke(params)
+            audit_log.record(
+                state.get("thread_id"), "EXECUTION_ATTEMPTED",
+                action=action_type, resource=resource_id,
+                actor_id=binding.actor_id, organization_id=org_id,
+            )
+            # Dispatch bypasses RoleAwareToolNode, so set the tenant
+            # contextvar here exactly as the ToolNode does — tools refuse
+            # to run without it and must never fall back to another tenant.
+            from src.support.tenant_context import set_current_org_id, reset_current_org_id
+
+            _tok = set_current_org_id(org_id)
+            try:
+                result = await tool_fn.ainvoke(params)
+            finally:
+                reset_current_org_id(_tok)
+
+            # A tool may *return* a structured error (e.g. cross-tenant
+            # "case not found") rather than raising. That is NOT a side
+            # effect — account for it truthfully instead of as success.
+            parsed_result = None
+            if isinstance(result, str):
+                try:
+                    parsed_result = json.loads(result)
+                except (json.JSONDecodeError, TypeError):
+                    parsed_result = None
+            elif isinstance(result, dict):
+                parsed_result = result
+
+            if isinstance(parsed_result, dict) and parsed_result.get("error"):
+                exec_status = "FAILED"
+                audit_log.record(
+                    state.get("thread_id"), "EXECUTION_BLOCKED",
+                    action=action_type, resource=resource_id,
+                    reason="tool_error", error=str(parsed_result.get("error")),
+                    actor_id=binding.actor_id, organization_id=org_id,
+                )
+                result_messages.append(
+                    ToolMessage(
+                        content=json.dumps({
+                            "status": "blocked",
+                            "exec_status": exec_status,
+                            "action": action_type,
+                            "error": parsed_result.get("error"),
+                        }),
+                        name="execute_fix",
+                        tool_call_id=f"fix_action_{i}",
+                        status="error",
+                    )
+                )
+                continue
+
             exec_status = "SUCCEEDED"
+            audit_log.record(
+                state.get("thread_id"), "EXECUTED",
+                action=action_type, resource=resource_id, exec_status=exec_status,
+                actor_id=binding.actor_id, organization_id=org_id,
+            )
             result_messages.append(
                 ToolMessage(
                     content=json.dumps({
@@ -807,6 +914,11 @@ async def execute_fix_node(state: AgentState) -> dict:
             # happen. Mark UNKNOWN; reconciliation is required before retry.
             exec_status = "UNKNOWN"
             logger.error(f"Fix action {action_type} failed: {e}")
+            audit_log.record(
+                state.get("thread_id"), "EXECUTION_UNKNOWN",
+                action=action_type, resource=resource_id, error=str(e),
+                actor_id=binding.actor_id, organization_id=org_id,
+            )
             result_messages.append(
                 ToolMessage(
                     content=json.dumps({
@@ -849,7 +961,7 @@ def route_after_execute_fix(state: AgentState) -> str:
     return "agent"
 
 
-def build_graph():
+def build_graph(checkpointer=None):
     tool_node = RoleAwareToolNode()
 
     builder = StateGraph(AgentState)
@@ -881,7 +993,16 @@ def build_graph():
     # Summarize then back to agent
     builder.add_edge("summarize", "agent")
 
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
 
 
+from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
+
+# Default compiled graph (no checkpointer) — used by one-shot callers/tests.
 graph = build_graph()
+
+# Server graph: an in-memory checkpointer makes HITL interrupt/resume
+# observable end-to-end. NOTE: this is NOT durable across processes/restarts
+# and is documented as a limitation. A production deployment must use a
+# Postgres/Redis checkpointer.
+app_graph = build_graph(checkpointer=MemorySaver())

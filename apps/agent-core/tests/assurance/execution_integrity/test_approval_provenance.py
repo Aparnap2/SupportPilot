@@ -198,8 +198,23 @@ class TestApproverAuthorityOnResume:
         invoked = {"called": False}
         async def fake_invoke(*a, **k):
             invoked["called"] = True
-            return {}
-        monkeypatch.setattr("src.graph.graph.invoke", fake_invoke, raising=False)
+            return {"messages": []}
+
+        class _Task:
+            interrupts = (object(),)
+
+        class _State:
+            tasks = (_Task(),)
+
+        class _FakeGraph:
+            async def aget_state(self, *a, **k):
+                return _State()
+
+            async def ainvoke(self, *a, **k):
+                return await fake_invoke(*a, **k)
+
+        import main as main_module
+        monkeypatch.setattr(main_module, "graph", _FakeGraph(), raising=False)
 
         async with self._make_client() as c:
             resp = await c.post(

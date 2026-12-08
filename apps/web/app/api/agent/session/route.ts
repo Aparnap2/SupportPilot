@@ -16,7 +16,8 @@ import { withUserContext } from '@/lib/db/tenant-context';
 export async function GET(req: NextRequest) {
   // ── Read middleware-injected headers ────────────────────────────────
   const userId = req.headers.get('x-user-id');
-  const role   = req.headers.get('x-role');
+  const role   = req.headers.get('x-role'); // support-workspace role
+  const organizationId = req.headers.get('x-org-id');
   const sfOrg  = req.headers.get('x-sf-org');
 
   if (!userId || !role) {
@@ -45,6 +46,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     userId,
     role,
+    supportRole: role,
+    organizationId: organizationId ?? undefined,
     name,
     sfOrg: sfOrg ?? undefined,
   });
